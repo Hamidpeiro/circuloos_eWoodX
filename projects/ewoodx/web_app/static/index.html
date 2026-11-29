@@ -346,6 +346,167 @@
           <div id="layersSection" class="hidden">
             <div class="layer-list" id="layerList"></div>
           </div>
+          <!-- Design snapping -->
+          <div class="drawer-sec" id="designSnapSection">
+            <span class="label-caps">Design Snapping</span>
+
+            <label class="check-line">
+              <span>Enable magnetic snapping</span>
+              <input type="checkbox" id="snapEnabled" checked />
+            </label>
+
+            <label class="check-line">
+              <span>Snap to board edges</span>
+              <input type="checkbox" id="snapEdges" checked />
+            </label>
+
+            <label class="check-line">
+              <span>Snap to board centers</span>
+              <input type="checkbox" id="snapCenter" checked />
+            </label>
+
+            <label class="check-line">
+              <span>Snap to previous boards</span>
+              <input type="checkbox" id="snapPriorBoards" checked />
+            </label>
+
+            <label class="check-line">
+              <span>Snap rotation</span>
+              <input type="checkbox" id="snapAngle" checked />
+            </label>
+
+            <div class="field-grid">
+              <div class="field">
+                <label>Snap distance (mm)</label>
+                <input
+                  id="snapThreshold"
+                  type="number"
+                  min="2"
+                  max="80"
+                  step="1"
+                  value="18"
+                />
+              </div>
+
+              <div class="field">
+                <label>Edge margin (mm)</label>
+                <input
+                  id="snapMargin"
+                  type="number"
+                  min="0"
+                  max="150"
+                  step="1"
+                  value="0"
+                />
+              </div>
+            </div>
+
+            <div id="snapStatus" class="label-caps">
+              Snapping ready
+            </div>
+          </div>
+
+          <!-- Individual design element editing -->
+          <div class="drawer-sec" id="designElementSection">
+            <span class="label-caps">Individual Design Editing</span>
+
+            <label class="check-line">
+              <span>Element selection mode</span>
+              <input type="checkbox" id="elementSelectMode" />
+            </label>
+
+            <div class="field">
+              <label>Selected element</label>
+              <input
+                id="selectedElementLabel"
+                type="text"
+                value="None"
+                readonly
+              />
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label>Move X (mm)</label>
+                <input
+                  id="elementMoveX"
+                  type="number"
+                  value="0"
+                  step="1"
+                />
+              </div>
+
+              <div class="field">
+                <label>Move Y (mm)</label>
+                <input
+                  id="elementMoveY"
+                  type="number"
+                  value="0"
+                  step="1"
+                />
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label>Rotate (degrees)</label>
+                <input
+                  id="elementRotation"
+                  type="number"
+                  value="0"
+                  step="1"
+                />
+              </div>
+
+              <div class="field">
+                <label>Element scale factor</label>
+                <input
+                  id="elementScale"
+                  type="number"
+                  value="1"
+                  min="0.05"
+                  max="20"
+                  step="0.05"
+                />
+              </div>
+            </div>
+
+            <div class="row">
+              <button
+                class="btn-secondary btn-sm"
+                id="btnApplyElementEdit"
+                type="button"
+              >
+                Apply Edit
+              </button>
+
+              <button
+                class="btn-ghost btn-sm"
+                id="btnDeleteElement"
+                type="button"
+              >
+                Delete
+              </button>
+            </div>
+
+            <div class="row">
+              <button
+                class="btn-ghost btn-sm"
+                id="btnUndoElement"
+                type="button"
+              >
+                Undo Design Edit
+              </button>
+
+              <button
+                class="btn-ghost btn-sm"
+                id="btnClearElementSelection"
+                type="button"
+              >
+                Deselect
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Projector & eWoodX Stream -->

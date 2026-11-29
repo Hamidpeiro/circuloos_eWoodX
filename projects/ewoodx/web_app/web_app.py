@@ -27,6 +27,9 @@ from projects.ewoodx.operations.design_composer import (
     TransformUpdateRequest,
     VectorizeRequest,
     WorkspaceTableRequest,
+    DesignElementEditRequest,
+    DesignElementSelectionRequest,
+    SnapUpdateRequest,
 )
 from projects.ewoodx.operations.design.sandbox_runtime import EWoodXSandbox
 
@@ -269,6 +272,57 @@ def create_app(
     @app.post("/api/transform")
     async def update_transform(req: TransformUpdateRequest) -> JSONResponse:
         return JSONResponse(session.update_transform(req))
+
+    @app.post("/api/snap/config")
+    async def update_snap_config(
+        req: SnapUpdateRequest,
+    ) -> JSONResponse:
+        return JSONResponse(
+            session.update_snap_config(req)
+        )
+
+
+    @app.post("/api/design/element/select")
+    async def select_design_element(
+        req: DesignElementSelectionRequest,
+    ) -> JSONResponse:
+        try:
+            return JSONResponse(
+                session.set_selected_element(req)
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
+
+
+    @app.post("/api/design/element/edit")
+    async def edit_design_element(
+        req: DesignElementEditRequest,
+    ) -> JSONResponse:
+        try:
+            return JSONResponse(
+                session.edit_design_element(req)
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
+
+
+    @app.post("/api/design/element/undo")
+    async def undo_design_element() -> JSONResponse:
+        try:
+            return JSONResponse(
+                session.undo_design_edit()
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
 
     @app.post("/api/mosaic")
     async def update_mosaic(req: MosaicUpdateRequest) -> JSONResponse:

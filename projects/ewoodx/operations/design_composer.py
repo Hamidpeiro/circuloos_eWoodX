@@ -46,7 +46,13 @@ from projects.ewoodx.operations.design.mosaic_engine import (
     reanchor_transform_to_moved_board,
     suggest_next_board_offset,
     suggest_next_board_placement,
+    transformed_design_corners,
     workspace_to_scaled_design,
+)
+from projects.ewoodx.operations.design.snap_engine import (
+    SnapConfig,
+    compute_board_snap,
+    snap_rotation_to_board,
 )
 from projects.ewoodx.operations.design.sample_scenarios import (
     generate_sample_assembly_dxf,
@@ -88,6 +94,7 @@ class TransformUpdateRequest(BaseModel):
     locked_to_board: bool | None = None
     confirm_scale: bool | None = None
     action: str | None = None  # center_on_board | align_top_left | align_board_angle | fit_mosaic_origin | reset
+    snap: bool = False
 
 
 class MosaicUpdateRequest(BaseModel):
@@ -174,6 +181,25 @@ class RescanBoardRequest(BaseModel):
     auto_project: bool = True
     measurement: dict[str, Any] | None = None
 
+class SnapUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    snap_edges: bool | None = None
+    snap_center: bool | None = None
+    snap_prior_boards: bool | None = None
+    snap_angle: bool | None = None
+    threshold_mm: float | None = Field(default=None, ge=2.0, le=80.0)
+    margin_mm: float | None = Field(default=None, ge=0.0, le=150.0)
+
+class DesignElementSelectionRequest(BaseModel):
+    element_id: str | None = None
+
+class DesignElementEditRequest(BaseModel):
+    element_id: str
+    action: str = "transform"  # transform | delete
+    delta_x_mm: float = 0.0
+    delta_y_mm: float = 0.0
+    delta_rotation_deg: float = 0.0
+    scale_factor: float = Field(default=1.0, gt=0.0, le=20.0)
 
 def _rigid_transform_points(
     points: list[list[float]],
@@ -290,6 +316,13 @@ class EWoodXDesignComposer:
         self._live_backup: dict[str, Any] | None = None
         self.prepared_part_ids: set[str] = set()
         self.last_rescan: dict[str, Any] | None = None
+        # Design snapping and editing.
+        self.snap_config = SnapConfig()
+        self.last_snap_result: dict[str, Any] | None = None
+
+        self.selected_element_id: str | None = None
+        self._design_undo_stack: list[dict[str, Any]] = []
+        self._next_design_element_id = 1
         self.projector_display: dict[str, Any] = {
             "show_board_contour": True,
             "show_hud": True,
@@ -437,6 +470,15 @@ class EWoodXDesignComposer:
             "stream": self.stream_bridge.status(),
             "sandbox": self.sandbox.status() if self.sandbox is not None else {"enabled": False},
             "rescan": copy.deepcopy(self.last_rescan),
+            "snap_config": self.snap_config.to_dict(),
+            "snap_result": copy.deepcopy(self.last_snap_result),
+            "selected_element_id": self.selected_element_id,
+            "can_undo_design": bool(self._design_undo_stack),
+            "can_edit_design": bool(
+                self.design is not None
+                and not self.completed_regions
+                and self.reviewing_region_index is None
+            ),
             "ewoodx_payload_stats": {
                 "cut_polylines": len(ewoodx_payload["cut_geo"]),
                 "mill_polylines": len(ewoodx_payload["mill_geo"]),
@@ -445,6 +487,59 @@ class EWoodXDesignComposer:
                 "thickness_mm": ewoodx_payload["thickness_mm"],
             },
         }, ewoodx_payload
+
+    def _reset_design_editing_locked(self) -> None:
+        """Reset selection/history when the underlying design changes."""
+        self.selected_element_id = None
+        self._design_undo_stack.clear()
+        self._next_design_element_id = 1
+        self.last_snap_result = None
+
+        if self.design is not None:
+            self._ensure_design_element_ids_locked()
+
+
+    def _ensure_design_element_ids_locked(self) -> None:
+        """Assign persistent IDs without changing existing element IDs."""
+        if self.design is None:
+            return
+
+        used: set[str] = set()
+
+        # Preserve existing unique IDs.
+        for pl in self.design.polylines:
+            existing = pl.get("id")
+            if existing is None or str(existing) in used:
+                pl.pop("id", None)
+                continue
+
+            pl["id"] = str(existing)
+            used.add(pl["id"])
+
+        # Give new or duplicated elements fresh IDs.
+        for pl in self.design.polylines:
+            if pl.get("id"):
+                continue
+
+            while True:
+                element_id = f"E{self._next_design_element_id:06d}"
+                self._next_design_element_id += 1
+
+                if element_id not in used:
+                    break
+
+            pl["id"] = element_id
+            used.add(element_id)
+
+    def _check_design_edit_allowed_locked(self) -> None:
+        if self.design is None:
+            raise ValueError("No design loaded.")
+
+        if self.completed_regions or self.reviewing_region_index is not None:
+            raise ValueError(
+                "Design geometry cannot be edited after a board has been committed. "
+                "Undo or reset the committed boards before editing."
+            )
 
     def get_state_snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -691,6 +786,7 @@ class EWoodXDesignComposer:
         )
         with self._lock:
             self.design = parsed
+            self._reset_design_editing_locked()
             self.transform = DesignTransform(scale=1.0, locked_to_board=False)
             self.mosaic.active_tile_index = 0
             self.completed_regions = []
@@ -847,11 +943,13 @@ class EWoodXDesignComposer:
                     "visible": True,
                     "entity_count": len(polys),
                 })
+            self._reset_design_editing_locked()
         return self._notify_change()
 
     def clear_design(self) -> dict[str, Any]:
         with self._lock:
             self.design = None
+            self._reset_design_editing_locked()
             self.transform = DesignTransform()
             self.mosaic.active_tile_index = 0
             self.completed_regions = []
@@ -861,6 +959,58 @@ class EWoodXDesignComposer:
             self.last_rescan = None
         return self._notify_change()
 
+    def update_snap_config(self, req: SnapUpdateRequest) -> dict[str, Any]:
+        with self._lock:
+            for field in (
+                "enabled",
+                "snap_edges",
+                "snap_center",
+                "snap_prior_boards",
+                "snap_angle",
+            ):
+                value = getattr(req, field)
+                if value is not None:
+                    setattr(self.snap_config, field, bool(value))
+
+            if req.threshold_mm is not None:
+                self.snap_config.threshold_mm = float(req.threshold_mm)
+
+            if req.margin_mm is not None:
+                self.snap_config.margin_mm = float(req.margin_mm)
+
+            self.last_snap_result = None
+
+        return self._notify_change()
+
+
+    def _compute_translation_snap_locked(
+        self,
+        before_corners: list[list[float]],
+        raw_dx_mm: float,
+        raw_dy_mm: float,
+    ) -> dict[str, Any]:
+        completed_world: list[dict[str, Any]] = []
+
+        if self.snap_config.snap_prior_boards and self.completed_regions:
+            snapshot, _ = self._compute_snapshot_locked()
+
+            completed_world = (
+                snapshot["mosaic"]
+                .get("progressive", {})
+                .get("completed_regions_world", [])
+            )
+
+        return compute_board_snap(
+            raw_dx_mm=raw_dx_mm,
+            raw_dy_mm=raw_dy_mm,
+            design_corners_world=before_corners,
+            board_contours_mm=self.board_summary.get("contours_mm"),
+            board_bounds=self._board_bounds_tuple(),
+            snap_cfg=self.snap_config,
+            completed_regions_world=completed_world,
+            overlap_mm=self.mosaic.overlap_mm,
+        )
+    
     # -----------------------------------------------------------------
     # Progressive Reclaimed-Timber Nesting Actions (Next / Back / Undo)
     # -----------------------------------------------------------------
@@ -1076,6 +1226,226 @@ class EWoodXDesignComposer:
                     break
         return self._notify_change()
 
+    def set_selected_element(
+        self,
+        req: DesignElementSelectionRequest,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if req.element_id is None:
+                self.selected_element_id = None
+            else:
+                self._check_design_edit_allowed_locked()
+                self._ensure_design_element_ids_locked()
+
+                valid_ids = {
+                    pl["id"] for pl in self.design.polylines
+                }
+
+                if req.element_id not in valid_ids:
+                    raise ValueError(
+                        f"Design element not found: {req.element_id}"
+                    )
+
+                self.selected_element_id = req.element_id
+
+        return self._notify_change()
+
+
+    def _push_design_undo_locked(self) -> None:
+        self._design_undo_stack.append({
+            "polylines": copy.deepcopy(self.design.polylines),
+            "layers": copy.deepcopy(self.design.layers),
+            "selected_element_id": self.selected_element_id,
+        })
+
+        if len(self._design_undo_stack) > 30:
+            self._design_undo_stack.pop(0)
+
+
+    def _recount_design_layers_locked(self) -> None:
+        counts: dict[str, int] = {}
+
+        for collection in (
+            self.design.polylines,
+            self.design.points,
+            self.design.labels,
+        ):
+            for item in collection:
+                layer = item["layer"]
+                counts[layer] = counts.get(layer, 0) + 1
+
+        for layer in self.design.layers:
+            layer["entity_count"] = counts.get(
+                layer["name"],
+                0,
+            )
+
+
+    def edit_design_element(
+        self,
+        req: DesignElementEditRequest,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._check_design_edit_allowed_locked()
+            self._ensure_design_element_ids_locked()
+
+            if req.action not in ("transform", "delete"):
+                raise ValueError(
+                    f"Unsupported element action: {req.action}"
+                )
+
+            target_idx = next(
+                (
+                    idx
+                    for idx, pl in enumerate(self.design.polylines)
+                    if pl["id"] == req.element_id
+                ),
+                None,
+            )
+
+            if target_idx is None:
+                raise ValueError(
+                    f"Design element not found: {req.element_id}"
+                )
+
+            pl = self.design.polylines[target_idx]
+            points = pl.get("points") or []
+
+            if req.action == "transform" and len(points) < 2:
+                raise ValueError(
+                    "This element has insufficient vertices to transform."
+                )
+
+            if not all(math.isfinite(v) for v in (
+                req.delta_x_mm,
+                req.delta_y_mm,
+                req.delta_rotation_deg,
+                req.scale_factor,
+            )):
+                raise ValueError("Transformation values must be finite.")
+
+            self._push_design_undo_locked()
+
+            if req.action == "delete":
+                self.design.polylines.pop(target_idx)
+                self._recount_design_layers_locked()
+
+                if self.selected_element_id == req.element_id:
+                    self.selected_element_id = None
+
+            else:
+                # Rotation and scaling are around the element's
+                # own local centroid, not the entire design center.
+                is_closed = (
+                    len(points) > 2
+                    and math.hypot(
+                        points[0][0] - points[-1][0],
+                        points[0][1] - points[-1][1],
+                    ) < 1e-3
+                )
+
+                core = points[:-1] if is_closed else points
+
+                center_x = sum(p[0] for p in core) / len(core)
+                center_y = sum(p[1] for p in core) / len(core)
+
+                # Convert workspace movement into design-local units.
+                scale = effective_scale(
+                    self.design,
+                    self.transform,
+                )
+
+                angle_inv = math.radians(
+                    -self.transform.rotation_deg
+                )
+                cos_inv = math.cos(angle_inv)
+                sin_inv = math.sin(angle_inv)
+
+                dx_rot = (
+                    req.delta_x_mm * cos_inv
+                    - req.delta_y_mm * sin_inv
+                )
+                dy_rot = (
+                    req.delta_x_mm * sin_inv
+                    + req.delta_y_mm * cos_inv
+                )
+
+                dx_local = (
+                    (-dx_rot if self.transform.flip_x else dx_rot)
+                    / max(scale, 1e-6)
+                )
+                dy_local = (
+                    (-dy_rot if self.transform.flip_y else dy_rot)
+                    / max(scale, 1e-6)
+                )
+
+                flip_parity = (
+                    bool(self.transform.flip_x)
+                    ^ bool(self.transform.flip_y)
+                )
+
+                local_rotation = (
+                    -req.delta_rotation_deg
+                    if flip_parity
+                    else req.delta_rotation_deg
+                )
+
+                theta = math.radians(local_rotation)
+                cos_r = math.cos(theta)
+                sin_r = math.sin(theta)
+                factor = float(req.scale_factor)
+
+                transformed = []
+
+                for x, y in points:
+                    px = (x - center_x) * factor
+                    py = (y - center_y) * factor
+
+                    nx = (
+                        center_x
+                        + px * cos_r
+                        - py * sin_r
+                        + dx_local
+                    )
+                    ny = (
+                        center_y
+                        + px * sin_r
+                        + py * cos_r
+                        + dy_local
+                    )
+
+                    transformed.append([
+                        round(nx, 3),
+                        round(ny, 3),
+                    ])
+
+                pl["points"] = transformed
+                self.selected_element_id = req.element_id
+
+            self.last_snap_result = None
+
+        return self._notify_change()
+
+
+    def undo_design_edit(self) -> dict[str, Any]:
+        with self._lock:
+            self._check_design_edit_allowed_locked()
+
+            if not self._design_undo_stack:
+                return self.get_state_snapshot()
+
+            previous = self._design_undo_stack.pop()
+
+            self.design.polylines = previous["polylines"]
+            self.design.layers = previous["layers"]
+            self.selected_element_id = previous[
+                "selected_element_id"
+            ]
+
+            self.last_snap_result = None
+
+        return self._notify_change()
+
     # -----------------------------------------------------------------
     # Transform & Locking actions
     # -----------------------------------------------------------------
@@ -1084,6 +1454,15 @@ class EWoodXDesignComposer:
         with self._lock:
             if self.design is None:
                 return self.get_state_snapshot()
+
+            before_offset_x = self.transform.offset_x_mm
+            before_offset_y = self.transform.offset_y_mm
+            before_corners = transformed_design_corners(
+                self.design,
+                self.transform,
+            )
+
+            self.last_snap_result = None
 
             # Allow toggling lock first
             if req.locked_to_board is not None:
@@ -1144,9 +1523,31 @@ class EWoodXDesignComposer:
                 if req.delta_y_mm is not None:
                     self.transform.offset_y_mm += float(req.delta_y_mm)
                 if req.rotation_deg is not None:
-                    self.transform.rotation_deg = float(req.rotation_deg) % 360.0
+                    angle = float(req.rotation_deg)
+
+                    if req.snap:
+                        angle, _ = snap_rotation_to_board(
+                            angle,
+                            float(self.board_summary.get("angle_deg", 0.0)),
+                            self.snap_config,
+                        )
+
+                    self.transform.rotation_deg = angle % 360.0
+
                 if req.delta_rotation_deg is not None:
-                    self.transform.rotation_deg = (self.transform.rotation_deg + float(req.delta_rotation_deg)) % 360.0
+                    angle = (
+                        self.transform.rotation_deg
+                        + float(req.delta_rotation_deg)
+                    )
+
+                    if req.snap:
+                        angle, _ = snap_rotation_to_board(
+                            angle,
+                            float(self.board_summary.get("angle_deg", 0.0)),
+                            self.snap_config,
+                        )
+
+                    self.transform.rotation_deg = angle % 360.0
                 if req.flip_x is not None:
                     self.transform.flip_x = bool(req.flip_x)
                 if req.flip_y is not None:
@@ -1170,6 +1571,36 @@ class EWoodXDesignComposer:
                     if not self.design.scale_locked:
                         self.transform.scale = 1.0
                     self._center_design_on_board_locked()
+
+                # Snap only explicit translation gestures, not automatic alignment actions.
+                translation_requested = any(
+                    value is not None
+                    for value in (
+                        req.offset_x_mm,
+                        req.offset_y_mm,
+                        req.delta_x_mm,
+                        req.delta_y_mm,
+                    )
+                )
+
+                if req.snap and translation_requested and req.action is None:
+                    raw_dx = self.transform.offset_x_mm - before_offset_x
+                    raw_dy = self.transform.offset_y_mm - before_offset_y
+
+                    result = self._compute_translation_snap_locked(
+                        before_corners=before_corners,
+                        raw_dx_mm=raw_dx,
+                        raw_dy_mm=raw_dy,
+                    )
+
+                    self.transform.offset_x_mm = (
+                        before_offset_x + float(result["dx_mm"])
+                    )
+                    self.transform.offset_y_mm = (
+                        before_offset_y + float(result["dy_mm"])
+                    )
+
+                    self.last_snap_result = result
 
         return self._notify_change()
 

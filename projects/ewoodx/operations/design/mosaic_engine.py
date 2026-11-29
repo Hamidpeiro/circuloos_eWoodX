@@ -1024,6 +1024,7 @@ def extract_polyline_parts(
 
         raw_items.append({
             "source_index": pl_idx,
+            "elem_id": str(pl.get("id") or f"E{pl_idx + 1:04d}"),
             "layer": pl["layer"],
             "role": role,
             "closed": bool(pl.get("closed", False)),
@@ -1648,7 +1649,7 @@ class MosaicEngine:
         layer_map = {layer["name"]: layer for layer in design.layers}
 
         world_polylines: list[dict[str, Any]] = []
-        for pl in design.polylines:
+        for idx_pl, pl in enumerate(design.polylines):
             layer_info = layer_map.get(pl["layer"])
             if layer_info is not None and not layer_info.get("visible", True):
                 continue
@@ -1659,6 +1660,7 @@ class MosaicEngine:
                 for p in pl["points"]
             ]
             world_polylines.append({
+                "id": str(pl.get("id") or f"E{idx_pl + 1:04d}"),
                 "points": pts,
                 "closed": pl["closed"],
                 "layer": pl["layer"],
