@@ -1,35 +1,54 @@
 """
-Design file parsers for eWoodX Design Projection middleware.
+eWoodX design file parsers.
 
-Supported formats:
-- DXF: Exact CAD vector geometry with LOCKED 1:1 physical scale (only unit
-  declaration mm/cm/m/in when unspecified in header; no arbitrary rescaling).
-- PDF: Vector paths + high-resolution raster via PyMuPDF (fitz), with
-  user-adjustable physical scale.
-- Raster images (PNG, JPG, BMP, WEBP, TIF): User-adjustable physical scale,
-  plus optional OpenCV contour vectorization for eWoodX projector streaming.
+Supported inputs:
+    - DXF: CAD geometry at locked physical 1:1 scale.
+    - PDF: Vector paths and raster preview.
+    - Images: PNG, JPG, BMP, WEBP, TIFF.
+    - Raster contour vectorization through OpenCV.
+
+DXF compatibility:
+    - Standard ASCII DXF
+    - Windows CRLF and legacy CR line endings
+    - UTF-8 BOM and Latin-1 fallback
+    - Binary DXF
+    - ezdxf recovery for certain malformed exports
+    - Rhino and AutoCAD drawing entities
+    - ModelSpace and PaperSpace
+    - LINE, LWPOLYLINE, POLYLINE, CIRCLE, ARC
+    - ELLIPSE, SPLINE, INSERT, POINT, TEXT, MTEXT
+    - 3DFACE, SOLID, TRACE, MESH
+
+All resulting 2D coordinates use millimeters.
+DXF geometry is normalized to a top-left origin with +Y downward.
+
+This module is project-specific and does not modify framework/.
 """
 
 from __future__ import annotations
 
 import io
 import math
+import os
+import tempfile
 import uuid
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import cv2
 import ezdxf
-from ezdxf import path as ezdxf_path
-import fitz
 import numpy as np
+import pymupdf as fitz
+
+from ezdxf import path as ezdxf_path
+from ezdxf import recover as ezdxf_recover
 from PIL import Image
 
 
-# DXF $INSUNITS mapping -> (unit_name, factor_to_mm)
-DXF_INSUNITS_MAP: dict[int, tuple[str, float]] = {
-    0: ("mm", 1.0),       # Unitless -> default to eWoodX standard mm
+DXF_INSUNITS_MAP = {
+    0: ("mm", 1.0),
     1: ("in", 25.4),
     2: ("ft", 304.8),
     4: ("mm", 1.0),
@@ -37,7 +56,7 @@ DXF_INSUNITS_MAP: dict[int, tuple[str, float]] = {
     6: ("m", 1000.0),
 }
 
-UNIT_TO_MM: dict[str, float] = {
+UNIT_TO_MM = {
     "mm": 1.0,
     "cm": 10.0,
     "m": 1000.0,
@@ -47,52 +66,57 @@ UNIT_TO_MM: dict[str, float] = {
 
 PT_TO_MM = 25.4 / 72.0
 
-# AutoCAD ACI color index palette (most common colors)
-ACI_PALETTE: dict[int, str] = {
-    1: "#FF3B30",  # Red
-    2: "#FFD60A",  # Yellow
-    3: "#30D158",  # Green
-    4: "#00DCFF",  # Cyan
-    5: "#0A84FF",  # Blue
-    6: "#FF2D92",  # Magenta
-    7: "#FFFFFF",  # White
-    8: "#9E9E9E",  # Dark gray
-    9: "#C7C7CC",  # Light gray
-    30: "#FF9F0A", # Orange
+IMAGE_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".bmp",
+    ".webp", ".tif", ".tiff",
 }
 
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+ACI_PALETTE = {
+    1: "#FF3B30",
+    2: "#FFD60A",
+    3: "#30D158",
+    4: "#00DCFF",
+    5: "#0A84FF",
+    6: "#FF2D92",
+    7: "#FFFFFF",
+    8: "#9E9E9E",
+    9: "#C7C7CC",
+    30: "#FF9F0A",
+}
 
 
 @dataclass
 class ParsedDesign:
-    """Normalized 2D design representation in millimeter base coordinates."""
+    """Normalized design representation."""
 
     design_id: str
     filename: str
-    file_format: str  # "dxf", "pdf", "image"
+    file_format: str
     scale_locked: bool
     needs_scale_prompt: bool
     source_units: str
     unit_to_mm: float
     base_width_mm: float
     base_height_mm: float
+
     layers: list[dict[str, Any]] = field(default_factory=list)
     polylines: list[dict[str, Any]] = field(default_factory=list)
     points: list[dict[str, Any]] = field(default_factory=list)
     labels: list[dict[str, Any]] = field(default_factory=list)
+
     has_raster: bool = False
     raster_width_px: int = 0
     raster_height_px: int = 0
     raster_png_bytes: bytes | None = None
     raw_bytes: bytes | None = None
+
     pdf_page_count: int = 0
     pdf_page_index: int = 0
+
     warnings: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_summary_dict(self) -> dict[str, Any]:
-        """Lightweight metadata + layers summary without full polyline dump."""
         return {
             "design_id": self.design_id,
             "filename": self.filename,
@@ -117,36 +141,105 @@ class ParsedDesign:
         }
 
     def to_full_dict(self) -> dict[str, Any]:
-        """Full JSON-serializable geometry representation (excludes raw bytes)."""
-        data = self.to_summary_dict()
-        data["polylines"] = self.polylines
-        data["points"] = self.points
-        data["labels"] = self.labels
-        return data
+        result = self.to_summary_dict()
+        result["polylines"] = self.polylines
+        result["points"] = self.points
+        result["labels"] = self.labels
+        return result
 
 
-def _classify_layer_role(layer_name: str) -> tuple[str, str]:
-    """Infer default eWoodX geometry role and color from layer name."""
-    lower = layer_name.lower()
-    if any(k in lower for k in ("mill", "pocket", "engrave", "fres", "grab", "rabbet", "dado")):
+def _classify_layer_role(name: str) -> tuple[str, str]:
+    lower = name.lower()
+
+    if any(s in lower for s in (
+        "mill", "pocket", "engrave", "fres",
+        "grab", "rabbet", "dado",
+    )):
         return "mill", "#00DCFF"
-    if any(k in lower for k in ("drill", "point", "hole", "taladr", "pin", "dowel")):
+
+    if any(s in lower for s in (
+        "drill", "point", "hole", "taladr",
+        "pin", "dowel",
+    )):
         return "points", "#30D158"
-    if any(k in lower for k in ("ref", "guide", "grid", "dim", "cota", "aux", "text")):
+
+    if any(s in lower for s in (
+        "ref", "guide", "grid", "dim",
+        "cota", "aux", "text",
+    )):
         return "reference", "#FFD60A"
+
     return "cut", "#FF453A"
 
 
-def _aci_to_hex(aci: int | None, fallback: str) -> str:
-    if aci is None or aci in (0, 256):
+def _aci_to_hex(index: int | None, fallback: str) -> str:
+    if index is None or index in (0, 256):
         return fallback
-    if aci in ACI_PALETTE:
-        return ACI_PALETTE[aci]
+
+    if index in ACI_PALETTE:
+        return ACI_PALETTE[index]
+
     try:
-        r, g, b = ezdxf.colors.aci2rgb(aci)
-        return f"#{r:02X}{g:02X}{b:02X}"
+        rgb = ezdxf.colors.aci2rgb(index)
+        return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
     except Exception:
         return fallback
+
+
+def _add_polyline(
+    target: list[dict[str, Any]],
+    points: list[list[float]],
+    closed: bool,
+    layer: str,
+    role: str,
+    color: str,
+) -> None:
+    """Append a valid polyline, closing it when required."""
+    if len(points) < 2:
+        return
+
+    clean = [
+        [float(p[0]), float(p[1])]
+        for p in points
+    ]
+
+    if closed and len(clean) >= 3:
+        if math.dist(clean[0], clean[-1]) > 1e-3:
+            clean.append(clean[0][:])
+
+    target.append({
+        "points": clean,
+        "closed": bool(closed),
+        "layer": layer,
+        "role": role,
+        "color": color,
+    })
+
+
+def _sample_arc(
+    cx: float,
+    cy: float,
+    radius: float,
+    start_rad: float,
+    end_rad: float,
+    steps: int,
+) -> list[list[float]]:
+    if radius <= 0:
+        return []
+
+    steps = max(2, int(steps))
+
+    return [
+        [
+            cx + radius * math.cos(
+                start_rad + (end_rad - start_rad) * i / steps
+            ),
+            cy + radius * math.sin(
+                start_rad + (end_rad - start_rad) * i / steps
+            ),
+        ]
+        for i in range(steps + 1)
+    ]
 
 
 def _extract_dxf_entity(
@@ -158,134 +251,453 @@ def _extract_dxf_entity(
     out_labels: list[dict[str, Any]],
     depth: int = 0,
 ) -> None:
-    """Recursively extract 2D polylines, points, and labels from a DXF entity."""
+    """Extract 2D geometry from one DXF entity."""
+
     if depth > 6:
         return
 
-    dxftype = entity.dxftype()
-    layer_name = str(getattr(entity.dxf, "layer", "0") or "0")
-    role, default_color = _classify_layer_role(layer_name)
+    kind = entity.dxftype()
 
-    # Resolve color from entity or layer
-    color = default_color
+    original_layer = str(
+        getattr(entity.dxf, "layer", "0") or "0"
+    )
+
+    layer = original_layer.strip() or "0"
+    role, color = _classify_layer_role(layer)
+
     try:
         aci = int(getattr(entity.dxf, "color", 256))
-        if aci == 256 and doc.layers.has_entry(layer_name):
-            aci = int(doc.layers.get(layer_name).dxf.color)
-        color = _aci_to_hex(aci, default_color)
+
+        if aci == 256 and doc.layers.has_entry(original_layer):
+            aci = int(
+                doc.layers.get(original_layer).dxf.color
+            )
+
+        color = _aci_to_hex(aci, color)
     except Exception:
         pass
 
-    if dxftype == "INSERT":
+    def append(
+        pts: list[list[float]],
+        closed: bool = False,
+    ) -> None:
+        _add_polyline(
+            out_polylines,
+            pts,
+            closed,
+            layer,
+            role,
+            color,
+        )
+
+    # Blocks and proxy entities.
+    if kind in ("INSERT", "ACAD_PROXY_ENTITY"):
         try:
-            for virtual in entity.virtual_entities():
+            for child in entity.virtual_entities():
                 _extract_dxf_entity(
-                    virtual,
+                    child,
                     doc,
                     unit_scale,
                     out_polylines,
                     out_points,
                     out_labels,
-                    depth=depth + 1,
+                    depth + 1,
                 )
         except Exception:
             pass
         return
 
-    if dxftype == "POINT":
-        loc = entity.dxf.location
+    # Individual point.
+    if kind == "POINT":
+        pos = entity.dxf.location
+
         out_points.append({
-            "pos": [float(loc.x) * unit_scale, float(loc.y) * unit_scale],
-            "layer": layer_name,
+            "pos": [
+                float(pos.x) * unit_scale,
+                float(pos.y) * unit_scale,
+            ],
+            "layer": layer,
             "color": color,
         })
         return
 
-    if dxftype in ("TEXT", "MTEXT"):
+    # Text annotations.
+    if kind in ("TEXT", "MTEXT"):
         try:
-            text = (
+            value = (
                 entity.plain_text()
-                if dxftype == "MTEXT"
-                else str(getattr(entity.dxf, "text", ""))
+                if kind == "MTEXT"
+                else str(entity.dxf.text)
             ).strip()
-            insert = entity.dxf.insert
-            if text:
+
+            position = entity.dxf.insert
+
+            if value:
                 out_labels.append({
-                    "text": text[:80],
-                    "pos": [float(insert.x) * unit_scale, float(insert.y) * unit_scale],
-                    "layer": layer_name,
+                    "text": value[:80],
+                    "pos": [
+                        float(position.x) * unit_scale,
+                        float(position.y) * unit_scale,
+                    ],
+                    "layer": layer,
                     "color": color,
                 })
         except Exception:
             pass
         return
 
-    if dxftype == "LINE":
-        start = entity.dxf.start
-        end = entity.dxf.end
-        pts = [
-            [float(start.x) * unit_scale, float(start.y) * unit_scale],
-            [float(end.x) * unit_scale, float(end.y) * unit_scale],
-        ]
-        out_polylines.append({
-            "points": pts,
-            "closed": False,
-            "layer": layer_name,
-            "role": role,
-            "color": color,
-        })
+    # Straight line.
+    if kind == "LINE":
+        p0 = entity.dxf.start
+        p1 = entity.dxf.end
+
+        append([
+            [p0.x * unit_scale, p0.y * unit_scale],
+            [p1.x * unit_scale, p1.y * unit_scale],
+        ])
         return
 
-    if dxftype in ("LWPOLYLINE", "POLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE"):
+    # Planar faces and solids.
+    if kind in ("3DFACE", "SOLID", "TRACE"):
         try:
-            # Chord tolerance in source drawing units (~0.5 mm)
-            chord_tol = max(0.05, 0.5 / max(unit_scale, 1e-6))
-            p = ezdxf_path.make_path(entity)
-            vertices = list(p.flattening(distance=chord_tol))
-            if len(vertices) >= 2:
-                pts = [
-                    [float(v.x) * unit_scale, float(v.y) * unit_scale]
-                    for v in vertices
+            vertices = [
+                entity.dxf.get(f"vtx{i}", None)
+                for i in range(4)
+            ]
+
+            points = []
+
+            for vertex in vertices:
+                if vertex is None:
+                    continue
+
+                pt = [
+                    float(vertex.x) * unit_scale,
+                    float(vertex.y) * unit_scale,
                 ]
-                is_closed = bool(
-                    dxftype == "CIRCLE"
-                    or getattr(entity, "closed", False)
-                    or getattr(entity, "is_closed", False)
-                )
-                if is_closed and len(pts) >= 3:
-                    dx = pts[0][0] - pts[-1][0]
-                    dy = pts[0][1] - pts[-1][1]
-                    if math.hypot(dx, dy) > 1e-3:
-                        pts.append(pts[0][:])
-                out_polylines.append({
-                    "points": pts,
-                    "closed": is_closed,
-                    "layer": layer_name,
-                    "role": role,
-                    "color": color,
-                })
+
+                if (
+                    not points
+                    or math.dist(points[-1], pt) > 1e-4
+                ):
+                    points.append(pt)
+
+            if len(points) >= 3:
+                append(points, closed=True)
         except Exception:
-            # Fallback for simple CIRCLE if path conversion fails
-            if dxftype == "CIRCLE":
-                cx = float(entity.dxf.center.x) * unit_scale
-                cy = float(entity.dxf.center.y) * unit_scale
-                r = float(entity.dxf.radius) * unit_scale
-                if r > 0:
-                    steps = 64
-                    pts = [
-                        [
-                            cx + r * math.cos(2.0 * math.pi * i / steps),
-                            cy + r * math.sin(2.0 * math.pi * i / steps),
-                        ]
-                        for i in range(steps + 1)
-                    ]
-                    out_polylines.append({
-                        "points": pts,
-                        "closed": True,
-                        "layer": layer_name,
-                        "role": role,
-                        "color": color,
-                    })
+            pass
+
+        return
+
+    # Explicit DXF mesh.
+    if kind == "MESH":
+        try:
+            with entity.edit_data() as mesh:
+                vertices = list(mesh.vertices)
+
+                for face in mesh.faces:
+                    points = []
+
+                    for index in face:
+                        if 0 <= index < len(vertices):
+                            vertex = vertices[index]
+                            points.append([
+                                float(vertex[0]) * unit_scale,
+                                float(vertex[1]) * unit_scale,
+                            ])
+
+                    if len(points) >= 3:
+                        append(points, closed=True)
+        except Exception:
+            pass
+
+        return
+
+    # Legacy polygon/polyface meshes.
+    if kind == "POLYLINE" and (
+        getattr(entity, "is_poly_face_mesh", False)
+        or getattr(entity, "is_polygon_mesh", False)
+    ):
+        try:
+            for child in entity.virtual_entities():
+                _extract_dxf_entity(
+                    child,
+                    doc,
+                    unit_scale,
+                    out_polylines,
+                    out_points,
+                    out_labels,
+                    depth + 1,
+                )
+        except Exception:
+            pass
+
+        return
+
+    supported_curves = {
+        "LWPOLYLINE",
+        "POLYLINE",
+        "CIRCLE",
+        "ARC",
+        "ELLIPSE",
+        "SPLINE",
+    }
+
+    if kind not in supported_curves:
+        return
+
+    # First attempt: ezdxf's general path converter.
+    chord_tolerance = max(
+        0.05,
+        0.5 / max(unit_scale, 1e-6),
+    )
+
+    try:
+        path = ezdxf_path.make_path(entity)
+
+        vertices = list(
+            path.flattening(distance=chord_tolerance)
+        )
+
+        if len(vertices) >= 2:
+            points = [
+                [
+                    float(v.x) * unit_scale,
+                    float(v.y) * unit_scale,
+                ]
+                for v in vertices
+            ]
+
+            closed = bool(
+                kind == "CIRCLE"
+                or getattr(entity, "closed", False)
+                or getattr(entity, "is_closed", False)
+            )
+
+            append(points, closed=closed)
+            return
+
+    except Exception:
+        pass
+
+    # Fallbacks for non-standard CAD exports.
+    try:
+        if kind == "LWPOLYLINE":
+            points = [
+                [
+                    float(x) * unit_scale,
+                    float(y) * unit_scale,
+                ]
+                for x, y in entity.get_points("xy")
+            ]
+
+            append(
+                points,
+                closed=bool(getattr(entity, "closed", False)),
+            )
+
+        elif kind == "POLYLINE":
+            points = [
+                [
+                    float(v[0]) * unit_scale,
+                    float(v[1]) * unit_scale,
+                ]
+                for v in entity.points()
+            ]
+
+            append(
+                points,
+                closed=bool(getattr(entity, "is_closed", False)),
+            )
+
+        elif kind == "CIRCLE":
+            center = entity.dxf.center
+            radius = float(entity.dxf.radius) * unit_scale
+
+            points = _sample_arc(
+                float(center.x) * unit_scale,
+                float(center.y) * unit_scale,
+                radius,
+                0.0,
+                2.0 * math.pi,
+                64,
+            )
+
+            append(points, closed=True)
+
+        elif kind == "ARC":
+            center = entity.dxf.center
+            radius = float(entity.dxf.radius) * unit_scale
+
+            start = math.radians(
+                float(entity.dxf.start_angle)
+            )
+
+            end = math.radians(
+                float(entity.dxf.end_angle)
+            )
+
+            if end <= start:
+                end += 2.0 * math.pi
+
+            steps = max(
+                12,
+                math.ceil((end - start) / (math.pi / 24)),
+            )
+
+            points = _sample_arc(
+                float(center.x) * unit_scale,
+                float(center.y) * unit_scale,
+                radius,
+                start,
+                end,
+                steps,
+            )
+
+            append(points)
+
+        elif kind == "SPLINE":
+            try:
+                vertices = list(
+                    entity.flattening(
+                        distance=chord_tolerance
+                    )
+                )
+            except Exception:
+                vertices = []
+
+            if len(vertices) < 2:
+                vertices = list(entity.control_points)
+
+            points = [
+                [
+                    float(v[0]) * unit_scale,
+                    float(v[1]) * unit_scale,
+                ]
+                for v in vertices
+            ]
+
+            append(
+                points,
+                closed=bool(getattr(entity, "closed", False)),
+            )
+
+        elif kind == "ELLIPSE":
+            vertices = list(
+                entity.flattening(
+                    distance=chord_tolerance
+                )
+            )
+
+            points = [
+                [
+                    float(v.x) * unit_scale,
+                    float(v.y) * unit_scale,
+                ]
+                for v in vertices
+            ]
+
+            closed = (
+                len(points) >= 3
+                and math.dist(points[0], points[-1]) < 1e-2
+            )
+
+            append(points, closed=closed)
+
+    except Exception:
+        pass
+
+
+def _load_dxf_document(
+    raw_bytes: bytes,
+) -> tuple[Any, str]:
+    """
+    Open a DXF document, returning its loading method.
+
+    Uses a temporary file only for binary DXF input.
+    """
+
+    if not raw_bytes:
+        raise ValueError("DXF file is empty.")
+
+    # Binary DXF.
+    if raw_bytes.startswith(b"AutoCAD Binary DXF"):
+        temporary_path = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".dxf",
+                delete=False,
+            ) as temp:
+                temp.write(raw_bytes)
+                temporary_path = temp.name
+
+            try:
+                doc = ezdxf.readfile(temporary_path)
+
+                if len(list(doc.modelspace())) > 0:
+                    return doc, "binary_readfile"
+            except Exception:
+                pass
+
+            doc, _auditor = ezdxf_recover.readfile(
+                temporary_path
+            )
+
+            return doc, "binary_recover"
+
+        finally:
+            if temporary_path is not None:
+                try:
+                    os.unlink(temporary_path)
+                except OSError:
+                    pass
+
+    # ASCII DXF.
+    cleaned = raw_bytes.removeprefix(b"\xef\xbb\xbf")
+
+    try:
+        text = cleaned.decode("utf-8")
+    except UnicodeDecodeError:
+        text = cleaned.decode(
+            "latin-1",
+            errors="replace",
+        )
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    primary = None
+
+    try:
+        primary = ezdxf.read(io.StringIO(text))
+
+        if len(list(primary.modelspace())) > 0:
+            return primary, "standard"
+    except Exception:
+        primary = None
+
+    # Recovery attempt.
+    try:
+        recovered, _auditor = ezdxf_recover.read(
+            io.BytesIO(cleaned)
+        )
+
+        if (
+            len(list(recovered.modelspace())) > 0
+            or primary is None
+        ):
+            return recovered, "recover"
+
+    except Exception:
+        if primary is not None:
+            return primary, "standard"
+
+        raise
+
+    if primary is None:
+        raise ValueError("Unable to load DXF document.")
+
+    return primary, "standard"
 
 
 def parse_dxf_bytes(
@@ -293,41 +705,48 @@ def parse_dxf_bytes(
     filename: str,
     unit_override: str | None = None,
 ) -> ParsedDesign:
-    """
-    Parse a DXF file at exact 1:1 physical scale.
+    """Parse DXF geometry at physical 1:1 scale."""
 
-    DXF files ALWAYS have scale_locked=True. Only the source drawing unit
-    (mm, cm, m, in, ft) can be declared if the CAD file was exported unitless.
-    """
     warnings: list[str] = []
 
-    try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw_bytes.decode("latin-1", errors="replace")
+    doc, loader_method = _load_dxf_document(raw_bytes)
 
-    doc = ezdxf.read(io.StringIO(text))
-    insunits = int(doc.header.get("$INSUNITS", 0))
-    detected_unit, detected_factor = DXF_INSUNITS_MAP.get(insunits, ("mm", 1.0))
+    insunits = int(
+        doc.header.get("$INSUNITS", 0)
+    )
 
-    if unit_override and unit_override in UNIT_TO_MM:
-        source_unit = unit_override
-        unit_scale = UNIT_TO_MM[unit_override]
-    else:
-        source_unit = detected_unit
-        unit_scale = detected_factor
-        if insunits == 0:
-            warnings.append(
-                "El DXF no declara unidades ($INSUNITS=0). Se asumen milímetros (mm); "
-                "puedes cambiar la unidad de origen si el CAD estaba en cm o m."
+    detected_unit, detected_scale = (
+        DXF_INSUNITS_MAP.get(
+            insunits,
+            ("mm", 1.0),
+        )
+    )
+
+    if unit_override is not None:
+        if unit_override not in UNIT_TO_MM:
+            raise ValueError(
+                f"Unsupported DXF unit: {unit_override}"
             )
 
-    msp = doc.modelspace()
-    raw_polylines: list[dict[str, Any]] = []
-    raw_points: list[dict[str, Any]] = []
-    raw_labels: list[dict[str, Any]] = []
+        source_unit = unit_override
+        unit_scale = UNIT_TO_MM[unit_override]
 
-    for entity in msp:
+    else:
+        source_unit = detected_unit
+        unit_scale = detected_scale
+
+        if insunits == 0:
+            warnings.append(
+                "DXF units are unspecified. "
+                "Millimeters have been assumed."
+            )
+
+    raw_polylines = []
+    raw_points = []
+    raw_labels = []
+
+    # ModelSpace.
+    for entity in doc.modelspace():
         _extract_dxf_entity(
             entity,
             doc,
@@ -337,95 +756,132 @@ def parse_dxf_bytes(
             raw_labels,
         )
 
-    # Compute bounding box in CAD coordinates (Y-up)
-    all_x: list[float] = []
-    all_y: list[float] = []
-    for pl in raw_polylines:
-        for pt in pl["points"]:
-            all_x.append(pt[0])
-            all_y.append(pt[1])
-    for pt in raw_points:
-        all_x.append(pt["pos"][0])
-        all_y.append(pt["pos"][1])
-    for lb in raw_labels:
-        all_x.append(lb["pos"][0])
-        all_y.append(lb["pos"][1])
+    # PaperSpace fallback.
+    if not (
+        raw_polylines
+        or raw_points
+        or raw_labels
+    ):
+        for layout in doc.layouts:
+            if layout.is_modelspace:
+                continue
 
-    if not all_x:
-        raise ValueError("El archivo DXF no contiene geometría 2D reconocible.")
+            for entity in layout:
+                _extract_dxf_entity(
+                    entity,
+                    doc,
+                    unit_scale,
+                    raw_polylines,
+                    raw_points,
+                    raw_labels,
+                )
 
-    min_x, max_x = min(all_x), max(all_x)
-    min_y, max_y = min(all_y), max(all_y)
-    width_mm = max(1.0, max_x - min_x)
-    height_mm = max(1.0, max_y - min_y)
+            if (
+                raw_polylines
+                or raw_points
+                or raw_labels
+            ):
+                warnings.append(
+                    f"Imported PaperSpace layout: {layout.name}"
+                )
+                break
 
-    # Normalize to top-left (0, 0) with +Y downward (eWoodX workspace convention)
-    # CAD +Y is upward, so y_workspace = max_y - y_cad keeps drawing right-side up.
-    polylines: list[dict[str, Any]] = []
-    layer_counts: dict[str, dict[str, Any]] = {}
+    coordinates = []
 
-    for pl in raw_polylines:
-        norm_pts = [
-            [round(pt[0] - min_x, 3), round(max_y - pt[1], 3)]
-            for pt in pl["points"]
+    for item in raw_polylines:
+        coordinates.extend(item["points"])
+
+    for item in raw_points:
+        coordinates.append(item["pos"])
+
+    for item in raw_labels:
+        coordinates.append(item["pos"])
+
+    if not coordinates:
+        raise ValueError(
+            "No supported 2D geometry was found in this DXF. "
+            "For Rhino solids, try Make2D or DupBorder "
+            "before exporting."
+        )
+
+    min_x = min(p[0] for p in coordinates)
+    max_x = max(p[0] for p in coordinates)
+
+    min_y = min(p[1] for p in coordinates)
+    max_y = max(p[1] for p in coordinates)
+
+    width = max(1.0, max_x - min_x)
+    height = max(1.0, max_y - min_y)
+
+    def normalize(point: list[float]) -> list[float]:
+        return [
+            round(point[0] - min_x, 3),
+            round(max_y - point[1], 3),
         ]
-        polylines.append({
-            "points": norm_pts,
-            "closed": pl["closed"],
-            "layer": pl["layer"],
-            "role": pl["role"],
-            "color": pl["color"],
+
+    layers: dict[str, dict[str, Any]] = {}
+
+    def register_layer(
+        name: str,
+        role: str,
+        color: str,
+    ) -> None:
+        entry = layers.setdefault(name, {
+            "name": name,
+            "role": role,
+            "color": color,
+            "visible": True,
+            "entity_count": 0,
         })
-        entry = layer_counts.setdefault(
-            pl["layer"],
-            {
-                "name": pl["layer"],
-                "role": pl["role"],
-                "color": pl["color"],
-                "visible": True,
-                "entity_count": 0,
-            },
-        )
+
         entry["entity_count"] += 1
 
-    points: list[dict[str, Any]] = []
-    for pt in raw_points:
+    polylines = []
+
+    for item in raw_polylines:
+        converted = {
+            **item,
+            "points": [
+                normalize(p)
+                for p in item["points"]
+            ],
+        }
+
+        polylines.append(converted)
+
+        register_layer(
+            item["layer"],
+            item["role"],
+            item["color"],
+        )
+
+    points = []
+
+    for item in raw_points:
         points.append({
-            "pos": [round(pt["pos"][0] - min_x, 3), round(max_y - pt["pos"][1], 3)],
-            "layer": pt["layer"],
-            "color": pt["color"],
+            **item,
+            "pos": normalize(item["pos"]),
         })
-        entry = layer_counts.setdefault(
-            pt["layer"],
-            {
-                "name": pt["layer"],
-                "role": "points",
-                "color": pt["color"],
-                "visible": True,
-                "entity_count": 0,
-            },
-        )
-        entry["entity_count"] += 1
 
-    labels: list[dict[str, Any]] = []
-    for lb in raw_labels:
-        labels.append({
-            "text": lb["text"],
-            "pos": [round(lb["pos"][0] - min_x, 3), round(max_y - lb["pos"][1], 3)],
-            "layer": lb["layer"],
-            "color": lb["color"],
-        })
-        entry = layer_counts.setdefault(
-            lb["layer"],
-            {
-                "name": lb["layer"],
-                "role": "reference",
-                "color": lb["color"],
-                "visible": True,
-                "entity_count": 0,
-            },
+        register_layer(
+            item["layer"],
+            "points",
+            item["color"],
         )
-        entry["entity_count"] += 1
+
+    labels = []
+
+    for item in raw_labels:
+        labels.append({
+            **item,
+            "pos": normalize(item["pos"]),
+        })
+
+        register_layer(
+            item["layer"],
+            "reference",
+            item["color"],
+        )
 
     return ParsedDesign(
         design_id=str(uuid.uuid4())[:8],
@@ -435,9 +891,9 @@ def parse_dxf_bytes(
         needs_scale_prompt=False,
         source_units=source_unit,
         unit_to_mm=unit_scale,
-        base_width_mm=width_mm,
-        base_height_mm=height_mm,
-        layers=list(layer_counts.values()),
+        base_width_mm=width,
+        base_height_mm=height,
+        layers=list(layers.values()),
         polylines=polylines,
         points=points,
         labels=labels,
@@ -446,8 +902,14 @@ def parse_dxf_bytes(
         warnings=warnings,
         metadata={
             "dxf_version": doc.dxfversion,
+            "dxf_loader": loader_method,
             "insunits": insunits,
-            "cad_bbox_mm": [round(min_x, 2), round(min_y, 2), round(max_x, 2), round(max_y, 2)],
+            "cad_bbox_mm": [
+                round(min_x, 2),
+                round(min_y, 2),
+                round(max_x, 2),
+                round(max_y, 2),
+            ],
         },
     )
 
@@ -459,24 +921,34 @@ def _sample_cubic_bezier(
     p3: tuple[float, float],
     steps: int = 16,
 ) -> list[list[float]]:
-    pts: list[list[float]] = []
+    """Approximate a cubic Bézier curve."""
+
+    result = []
+
     for i in range(steps + 1):
         t = i / steps
-        mt = 1.0 - t
+        u = 1.0 - t
+
         x = (
-            mt ** 3 * p0[0]
-            + 3 * mt ** 2 * t * p1[0]
-            + 3 * mt * t ** 2 * p2[0]
-            + t ** 3 * p3[0]
+            u**3 * p0[0]
+            + 3 * u**2 * t * p1[0]
+            + 3 * u * t**2 * p2[0]
+            + t**3 * p3[0]
         )
+
         y = (
-            mt ** 3 * p0[1]
-            + 3 * mt ** 2 * t * p1[1]
-            + 3 * mt * t ** 2 * p2[1]
-            + t ** 3 * p3[1]
+            u**3 * p0[1]
+            + 3 * u**2 * t * p1[1]
+            + 3 * u * t**2 * p2[1]
+            + t**3 * p3[1]
         )
-        pts.append([round(x, 3), round(y, 3)])
-    return pts
+
+        result.append([
+            round(x, 3),
+            round(y, 3),
+        ])
+
+    return result
 
 
 def parse_pdf_bytes(
@@ -484,113 +956,209 @@ def parse_pdf_bytes(
     filename: str,
     page_index: int = 0,
 ) -> ParsedDesign:
-    """
-    Parse a PDF page into both vector paths (when present) and raster PNG.
+    """Extract PDF vector geometry and a raster preview."""
 
-    PDF designs allow user-defined scaling (scale_locked=False) and trigger
-    the scale prompt on import.
-    """
-    doc = fitz.open(stream=raw_bytes, filetype="pdf")
+    doc = fitz.open(
+        stream=raw_bytes,
+        filetype="pdf",
+    )
+
     try:
         page_count = len(doc)
+
         if page_count == 0:
-            raise ValueError("El PDF no contiene páginas.")
+            raise ValueError("PDF contains no pages.")
 
-        idx = max(0, min(int(page_index), page_count - 1))
-        page = doc[idx]
+        index = max(
+            0,
+            min(int(page_index), page_count - 1),
+        )
+
+        page = doc[index]
         rect = page.rect
-        base_width_mm = max(1.0, float(rect.width) * PT_TO_MM)
-        base_height_mm = max(1.0, float(rect.height) * PT_TO_MM)
 
-        # Extract vector drawings
-        polylines: list[dict[str, Any]] = []
-        drawings = page.get_drawings()
-        for d in drawings:
-            stroke = d.get("color")
+        width_mm = max(
+            1.0,
+            float(rect.width) * PT_TO_MM,
+        )
+
+        height_mm = max(
+            1.0,
+            float(rect.height) * PT_TO_MM,
+        )
+
+        polylines = []
+
+        for drawing in page.get_drawings():
+            stroke = drawing.get("color")
+
             if stroke and len(stroke) >= 3:
-                r, g, b = [int(max(0, min(255, round(c * 255)))) for c in stroke[:3]]
-                # If stroke is nearly black (typical print PDF), show bright white/red for projection
-                color = "#FF453A" if (r < 40 and g < 40 and b < 40) else f"#{r:02X}{g:02X}{b:02X}"
+                rgb = [
+                    round(max(0, min(1, c)) * 255)
+                    for c in stroke[:3]
+                ]
+
+                if max(rgb) < 40:
+                    color = "#FF453A"
+                else:
+                    color = (
+                        f"#{rgb[0]:02X}"
+                        f"{rgb[1]:02X}"
+                        f"{rgb[2]:02X}"
+                    )
             else:
                 color = "#FF453A"
 
-            current_pts: list[list[float]] = []
+            current = []
 
-            def flush_current(closed: bool = False) -> None:
-                nonlocal current_pts
-                if len(current_pts) >= 2:
-                    polylines.append({
-                        "points": current_pts,
-                        "closed": closed,
-                        "layer": "PDF_Vectors",
-                        "role": "cut",
-                        "color": color,
-                    })
-                current_pts = []
+            def flush(closed: bool = False) -> None:
+                nonlocal current
 
-            for item in d.get("items", []):
-                kind = item[0]
-                if kind == "l":
-                    p1 = [round(item[1].x * PT_TO_MM, 3), round(item[1].y * PT_TO_MM, 3)]
-                    p2 = [round(item[2].x * PT_TO_MM, 3), round(item[2].y * PT_TO_MM, 3)]
-                    if current_pts and math.hypot(current_pts[-1][0] - p1[0], current_pts[-1][1] - p1[1]) < 0.2:
-                        current_pts.append(p2)
-                    else:
-                        flush_current(False)
-                        current_pts = [p1, p2]
-                elif kind == "c":
-                    pts = _sample_cubic_bezier(
-                        (item[1].x * PT_TO_MM, item[1].y * PT_TO_MM),
-                        (item[2].x * PT_TO_MM, item[2].y * PT_TO_MM),
-                        (item[3].x * PT_TO_MM, item[3].y * PT_TO_MM),
-                        (item[4].x * PT_TO_MM, item[4].y * PT_TO_MM),
+                if len(current) >= 2:
+                    _add_polyline(
+                        polylines,
+                        current,
+                        closed,
+                        "PDF_Vectors",
+                        "cut",
+                        color,
                     )
-                    if current_pts and math.hypot(current_pts[-1][0] - pts[0][0], current_pts[-1][1] - pts[0][1]) < 0.2:
-                        current_pts.extend(pts[1:])
-                    else:
-                        flush_current(False)
-                        current_pts = pts
-                elif kind == "re":
-                    flush_current(False)
-                    r_box = item[1]
-                    x0, y0 = round(r_box.x0 * PT_TO_MM, 3), round(r_box.y0 * PT_TO_MM, 3)
-                    x1, y1 = round(r_box.x1 * PT_TO_MM, 3), round(r_box.y1 * PT_TO_MM, 3)
-                    # Skip full-page background white fill rectangle
-                    if abs((x1 - x0) - base_width_mm) < 1.0 and abs((y1 - y0) - base_height_mm) < 1.0 and not stroke:
-                        continue
-                    polylines.append({
-                        "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]],
-                        "closed": True,
-                        "layer": "PDF_Vectors",
-                        "role": "cut",
-                        "color": color,
-                    })
-                elif kind == "qu":
-                    flush_current(False)
-                    q = item[1]
-                    qpts = [
-                        [round(q.ul.x * PT_TO_MM, 3), round(q.ul.y * PT_TO_MM, 3)],
-                        [round(q.ur.x * PT_TO_MM, 3), round(q.ur.y * PT_TO_MM, 3)],
-                        [round(q.lr.x * PT_TO_MM, 3), round(q.lr.y * PT_TO_MM, 3)],
-                        [round(q.ll.x * PT_TO_MM, 3), round(q.ll.y * PT_TO_MM, 3)],
-                    ]
-                    qpts.append(qpts[0][:])
-                    polylines.append({
-                        "points": qpts,
-                        "closed": True,
-                        "layer": "PDF_Vectors",
-                        "role": "cut",
-                        "color": color,
-                    })
-            flush_current(bool(d.get("closePath", False)))
 
-        # Render raster PNG capped at 2600px on longest side for fast responsiveness
-        max_dim_pt = max(float(rect.width), float(rect.height), 1.0)
-        zoom = min(200.0 / 72.0, 2600.0 / max_dim_pt)
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-        raster_png = pix.tobytes("png")
+                current = []
+
+            for item in drawing.get("items", []):
+                kind = item[0]
+
+                if kind == "l":
+                    a = [
+                        item[1].x * PT_TO_MM,
+                        item[1].y * PT_TO_MM,
+                    ]
+
+                    b = [
+                        item[2].x * PT_TO_MM,
+                        item[2].y * PT_TO_MM,
+                    ]
+
+                    if (
+                        current
+                        and math.dist(current[-1], a) < 0.2
+                    ):
+                        current.append(b)
+                    else:
+                        flush()
+                        current = [a, b]
+
+                elif kind == "c":
+                    curve = _sample_cubic_bezier(
+                        (
+                            item[1].x * PT_TO_MM,
+                            item[1].y * PT_TO_MM,
+                        ),
+                        (
+                            item[2].x * PT_TO_MM,
+                            item[2].y * PT_TO_MM,
+                        ),
+                        (
+                            item[3].x * PT_TO_MM,
+                            item[3].y * PT_TO_MM,
+                        ),
+                        (
+                            item[4].x * PT_TO_MM,
+                            item[4].y * PT_TO_MM,
+                        ),
+                    )
+
+                    if (
+                        current
+                        and math.dist(
+                            current[-1],
+                            curve[0],
+                        ) < 0.2
+                    ):
+                        current.extend(curve[1:])
+                    else:
+                        flush()
+                        current = curve
+
+                elif kind == "re":
+                    flush()
+
+                    r = item[1]
+
+                    x0 = r.x0 * PT_TO_MM
+                    y0 = r.y0 * PT_TO_MM
+                    x1 = r.x1 * PT_TO_MM
+                    y1 = r.y1 * PT_TO_MM
+
+                    # Skip a full-page background rectangle.
+                    if (
+                        not stroke
+                        and abs((x1 - x0) - width_mm) < 1
+                        and abs((y1 - y0) - height_mm) < 1
+                    ):
+                        continue
+
+                    _add_polyline(
+                        polylines,
+                        [
+                            [x0, y0],
+                            [x1, y0],
+                            [x1, y1],
+                            [x0, y1],
+                        ],
+                        True,
+                        "PDF_Vectors",
+                        "cut",
+                        color,
+                    )
+
+                elif kind == "qu":
+                    flush()
+
+                    q = item[1]
+
+                    _add_polyline(
+                        polylines,
+                        [
+                            [q.ul.x * PT_TO_MM, q.ul.y * PT_TO_MM],
+                            [q.ur.x * PT_TO_MM, q.ur.y * PT_TO_MM],
+                            [q.lr.x * PT_TO_MM, q.lr.y * PT_TO_MM],
+                            [q.ll.x * PT_TO_MM, q.ll.y * PT_TO_MM],
+                        ],
+                        True,
+                        "PDF_Vectors",
+                        "cut",
+                        color,
+                    )
+
+            flush(
+                closed=bool(
+                    drawing.get("closePath", False)
+                )
+            )
+
+        # Raster preview, limited to 2600 pixels.
+        longest = max(
+            float(rect.width),
+            float(rect.height),
+            1.0,
+        )
+
+        zoom = min(
+            200.0 / 72.0,
+            2600.0 / longest,
+        )
+
+        pix = page.get_pixmap(
+            matrix=fitz.Matrix(zoom, zoom),
+            alpha=False,
+        )
+
+        png = pix.tobytes("png")
 
         layers = []
+
         if polylines:
             layers.append({
                 "name": "PDF_Vectors",
@@ -600,11 +1168,12 @@ def parse_pdf_bytes(
                 "entity_count": len(polylines),
             })
 
-        warnings: list[str] = []
+        warnings = []
+
         if not polylines:
             warnings.append(
-                "El PDF no contiene trazados vectoriales (parece escaneado/imagen). "
-                "Se proyectará como imagen y puedes vectorizar contornos si usas eWoodX Stream."
+                "No vector geometry detected. "
+                "The PDF may be a scanned image."
             )
 
         return ParsedDesign(
@@ -615,23 +1184,27 @@ def parse_pdf_bytes(
             needs_scale_prompt=True,
             source_units="mm",
             unit_to_mm=1.0,
-            base_width_mm=base_width_mm,
-            base_height_mm=base_height_mm,
+            base_width_mm=width_mm,
+            base_height_mm=height_mm,
             layers=layers,
             polylines=polylines,
             has_raster=True,
             raster_width_px=pix.width,
             raster_height_px=pix.height,
-            raster_png_bytes=raster_png,
+            raster_png_bytes=png,
             raw_bytes=raw_bytes,
             pdf_page_count=page_count,
-            pdf_page_index=idx,
+            pdf_page_index=index,
             warnings=warnings,
             metadata={
-                "page_size_mm": [round(base_width_mm, 2), round(base_height_mm, 2)],
-                "has_vectors": len(polylines) > 0,
+                "page_size_mm": [
+                    round(width_mm, 2),
+                    round(height_mm, 2),
+                ],
+                "has_vectors": bool(polylines),
             },
         )
+
     finally:
         doc.close()
 
@@ -640,41 +1213,49 @@ def parse_image_bytes(
     raw_bytes: bytes,
     filename: str,
 ) -> ParsedDesign:
-    """
-    Parse a raster image (PNG, JPG, BMP, WEBP, TIF).
+    """Load an image while retaining its physical scaling metadata."""
 
-    Images allow user-defined physical scaling (scale_locked=False) and prompt
-    for exact target dimensions/scale immediately on import.
-    """
-    with Image.open(io.BytesIO(raw_bytes)) as img:
-        img = img.convert("RGBA")
-        w_px, h_px = img.size
-        if w_px <= 0 or h_px <= 0:
-            raise ValueError("La imagen no tiene dimensiones válidas.")
-
-        # Try embedded DPI, fallback to 96 DPI
-        dpi_info = img.info.get("dpi")
+    with Image.open(io.BytesIO(raw_bytes)) as original:
+        dpi_info = original.info.get("dpi")
         dpi = 96.0
-        if isinstance(dpi_info, (tuple, list)) and len(dpi_info) >= 1:
+
+        if (
+            isinstance(dpi_info, (tuple, list))
+            and dpi_info
+        ):
             try:
                 candidate = float(dpi_info[0])
-                if 20.0 <= candidate <= 2400.0:
+
+                if 20 <= candidate <= 2400:
                     dpi = candidate
             except (TypeError, ValueError):
                 pass
 
-        base_width_mm = (w_px / dpi) * 25.4
-        base_height_mm = (h_px / dpi) * 25.4
+        width_px, height_px = original.size
 
-        # Cap stored PNG at max 2600px on longest side for snappy projection
-        max_side = max(w_px, h_px)
-        if max_side > 2600:
-            ratio = 2600.0 / max_side
-            img = img.resize((int(w_px * ratio), int(h_px * ratio)), Image.Resampling.LANCZOS)
+        if width_px <= 0 or height_px <= 0:
+            raise ValueError("Invalid image dimensions.")
 
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        png_bytes = buf.getvalue()
+        image = original.convert("RGBA")
+
+        width_mm = width_px * 25.4 / dpi
+        height_mm = height_px * 25.4 / dpi
+
+        longest = max(width_px, height_px)
+
+        if longest > 2600:
+            ratio = 2600 / longest
+
+            image = image.resize(
+                (
+                    max(1, round(width_px * ratio)),
+                    max(1, round(height_px * ratio)),
+                ),
+                Image.Resampling.LANCZOS,
+            )
+
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
 
     return ParsedDesign(
         design_id=str(uuid.uuid4())[:8],
@@ -684,20 +1265,24 @@ def parse_image_bytes(
         needs_scale_prompt=True,
         source_units="px",
         unit_to_mm=25.4 / dpi,
-        base_width_mm=base_width_mm,
-        base_height_mm=base_height_mm,
+        base_width_mm=width_mm,
+        base_height_mm=height_mm,
         layers=[],
         polylines=[],
         has_raster=True,
-        raster_width_px=w_px,
-        raster_height_px=h_px,
-        raster_png_bytes=png_bytes,
+        raster_width_px=width_px,
+        raster_height_px=height_px,
+        raster_png_bytes=buffer.getvalue(),
         raw_bytes=raw_bytes,
         warnings=[
-            "Imagen cargada. Define el ancho o alto físico real (en mm) para proyectar a escala exacta."
+            "Set the physical image dimensions "
+            "before projecting at 1:1 scale."
         ],
         metadata={
-            "original_size_px": [w_px, h_px],
+            "original_size_px": [
+                width_px,
+                height_px,
+            ],
             "detected_dpi": round(dpi, 1),
         },
     )
@@ -712,53 +1297,102 @@ def vectorize_raster_contours(
     simplify_mm: float = 1.2,
     min_contour_points: int = 4,
 ) -> list[dict[str, Any]]:
-    """
-    Extract vector polylines from a raster PNG using OpenCV contour tracing.
+    """Convert raster contours into eWoodX vector polylines."""
 
-    Useful when projecting a raster image or scanned PDF through the
-    vector-based eWoodXProjectorComposer stream.
-    """
-    arr = np.frombuffer(png_bytes, dtype=np.uint8)
-    img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        raise ValueError("No se pudo decodificar la imagen para vectorizar.")
+    data = np.frombuffer(
+        png_bytes,
+        dtype=np.uint8,
+    )
 
-    h_px, w_px = img.shape[:2]
-    thresh_mode = cv2.THRESH_BINARY_INV if invert else cv2.THRESH_BINARY
-    _, binary = cv2.threshold(img, int(threshold), 255, thresh_mode)
+    image = cv2.imdecode(
+        data,
+        cv2.IMREAD_GRAYSCALE,
+    )
 
-    contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    scale_x = base_width_mm / max(float(w_px), 1.0)
-    scale_y = base_height_mm / max(float(h_px), 1.0)
-    epsilon_px = max(1.0, float(simplify_mm) / max(min(scale_x, scale_y), 1e-6))
+    if image is None:
+        raise ValueError(
+            "Unable to decode image for vectorization."
+        )
 
-    polylines: list[dict[str, Any]] = []
-    for cnt in contours:
-        if cv2.contourArea(cnt) < 25.0:
+    height_px, width_px = image.shape[:2]
+
+    mode = (
+        cv2.THRESH_BINARY_INV
+        if invert
+        else cv2.THRESH_BINARY
+    )
+
+    _, binary = cv2.threshold(
+        image,
+        int(threshold),
+        255,
+        mode,
+    )
+
+    contours, _ = cv2.findContours(
+        binary,
+        cv2.RETR_LIST,
+        cv2.CHAIN_APPROX_SIMPLE,
+    )
+
+    scale_x = base_width_mm / max(width_px, 1)
+    scale_y = base_height_mm / max(height_px, 1)
+
+    epsilon = max(
+        1.0,
+        simplify_mm / max(
+            min(scale_x, scale_y),
+            1e-6,
+        ),
+    )
+
+    polylines = []
+
+    for contour in contours:
+        if cv2.contourArea(contour) < 25:
             continue
-        approx = cv2.approxPolyDP(cnt, epsilon_px, closed=True)
+
+        approx = cv2.approxPolyDP(
+            contour,
+            epsilon,
+            closed=True,
+        )
+
         if len(approx) < min_contour_points:
             continue
-        pts = [
-            [round(float(p[0][0]) * scale_x, 2), round(float(p[0][1]) * scale_y, 2)]
+
+        points = [
+            [
+                round(float(p[0][0]) * scale_x, 2),
+                round(float(p[0][1]) * scale_y, 2),
+            ]
             for p in approx
         ]
-        # Ignore outer border frame artifact
-        xs = [p[0] for p in pts]
-        ys = [p[1] for p in pts]
-        if (max(xs) - min(xs)) > base_width_mm * 0.98 and (max(ys) - min(ys)) > base_height_mm * 0.98:
-            continue
-        pts.append(pts[0][:])
-        polylines.append({
-            "points": pts,
-            "closed": True,
-            "layer": "Vectorized_Contours",
-            "role": "cut",
-            "color": "#00DCFF",
-        })
 
-    # Sort largest contours first and cap to keep streaming crisp
-    polylines.sort(key=lambda pl: len(pl["points"]), reverse=True)
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+
+        # Ignore an almost full-image border.
+        if (
+            max(xs) - min(xs) > base_width_mm * 0.98
+            and max(ys) - min(ys) > base_height_mm * 0.98
+        ):
+            continue
+
+        _add_polyline(
+            polylines,
+            points,
+            True,
+            "Vectorized_Contours",
+            "cut",
+            "#00DCFF",
+        )
+
+    polylines.sort(
+        key=lambda p: len(p["points"]),
+        reverse=True,
+    )
+
     return polylines[:600]
 
 
@@ -768,14 +1402,32 @@ def parse_design_file(
     unit_override: str | None = None,
     pdf_page_index: int = 0,
 ) -> ParsedDesign:
-    """Dispatch design parsing based on file extension."""
-    ext = Path(filename).suffix.lower()
-    if ext == ".dxf":
-        return parse_dxf_bytes(raw_bytes, filename, unit_override=unit_override)
-    if ext == ".pdf":
-        return parse_pdf_bytes(raw_bytes, filename, page_index=pdf_page_index)
-    if ext in IMAGE_EXTENSIONS:
-        return parse_image_bytes(raw_bytes, filename)
+    """Dispatch an imported design to the appropriate parser."""
+
+    extension = Path(filename).suffix.lower()
+
+    if extension == ".dxf":
+        return parse_dxf_bytes(
+            raw_bytes,
+            filename,
+            unit_override=unit_override,
+        )
+
+    if extension == ".pdf":
+        return parse_pdf_bytes(
+            raw_bytes,
+            filename,
+            page_index=pdf_page_index,
+        )
+
+    if extension in IMAGE_EXTENSIONS:
+        return parse_image_bytes(
+            raw_bytes,
+            filename,
+        )
+
     raise ValueError(
-        f"Formato no soportado: '{ext}'. Usa DXF (escala 1:1 fija), PDF o imagen (PNG, JPG, BMP, WEBP)."
+        f"Unsupported design format: {extension}. "
+        "Supported formats: DXF, PDF, PNG, JPG, "
+        "BMP, WEBP, TIFF."
     )

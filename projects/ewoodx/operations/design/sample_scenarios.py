@@ -13,7 +13,7 @@ import math
 from typing import Any
 
 import ezdxf
-import fitz
+import pymupdf as fitz
 from PIL import Image, ImageDraw
 
 from projects.ewoodx.config.sensing import (
