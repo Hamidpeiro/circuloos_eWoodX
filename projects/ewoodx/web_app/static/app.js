@@ -94,6 +94,16 @@
       rescan_tag: "RE-SYNC",
       toast_rescanned: "Board re-anchored & re-projected",
       toast_rescan_warn: "Re-anchored (size changed)",
+      sec_stream_host: "Stream Host",
+      host_start: "Start Host",
+      host_stop: "Stop Host",
+      host_output: "Process Output",
+      host_refresh: "Refresh",
+      host_state_stopped: "Stopped",
+      host_state_starting: "Starting",
+      host_state_ready: "Ready",
+      host_state_stopping: "Stopping",
+      host_state_unavailable: "Unavailable",
     },
     es: {
       scan: "Escanear",
@@ -184,6 +194,16 @@
       rescan_tag: "RE-UBICADA",
       toast_rescanned: "Pieza re-ubicada y re-proyectada",
       toast_rescan_warn: "Re-ubicada (tamaño distinto)",
+      sec_stream_host: "Servidor Stream",
+      host_start: "Iniciar servidor",
+      host_stop: "Detener servidor",
+      host_output: "Salida del proceso",
+      host_refresh: "Actualizar",
+      host_state_stopped: "Detenido",
+      host_state_starting: "Iniciando",
+      host_state_ready: "Listo",
+      host_state_stopping: "Deteniendo",
+      host_state_unavailable: "No disponible",
     },
     nl: {
       scan: "Scannen",
@@ -274,6 +294,16 @@
       rescan_tag: "HER-UITGELIJND",
       toast_rescanned: "Plank opnieuw uitgelijnd & geprojecteerd",
       toast_rescan_warn: "Opnieuw uitgelijnd (andere maat)",
+      sec_stream_host: "Stream Host",
+      host_start: "Host starten",
+      host_stop: "Host stoppen",
+      host_output: "Procesuitvoer",
+      host_refresh: "Vernieuwen",
+      host_state_stopped: "Gestopt",
+      host_state_starting: "Starten",
+      host_state_ready: "Gereed",
+      host_state_stopping: "Stoppen",
+      host_state_unavailable: "Niet beschikbaar",
     },
   };
 
@@ -2659,6 +2689,189 @@
     renderAll();
   });
 
+
+  // -------------------------------------------------------------------
+  // Stream Host — Python-managed Process Controls
+  // -------------------------------------------------------------------
+
+  let hostActionBusy = false;
+  let hostRefreshBusy = false;
+  let hostProcessState = "Unavailable";
+
+  function renderHostStatus(process) {
+    const statusText = $("hostStatusText");
+    const statusDot = $("hostStatusDot");
+    const pidLabel = $("hostPid");
+
+    const startButton = $("btnStartHost");
+    const stopButton = $("btnStopHost");
+
+    const currentState = process?.state || "Unavailable";
+    hostProcessState = currentState;
+
+    const stateKey = `host_state_${currentState.toLowerCase()}`;
+
+    statusText.textContent = t(stateKey);
+
+    statusDot.className = "host-status-dot";
+
+    if (
+      ["Ready", "Starting", "Stopping", "Stopped"].includes(currentState)
+    ) {
+      statusDot.classList.add(currentState.toLowerCase());
+    } else {
+      statusDot.classList.add("unavailable");
+    }
+
+    pidLabel.textContent = process?.pid
+      ? `PID: ${process.pid}`
+      : "PID: —";
+
+    // The Python backend is authoritative.
+    // These controls only reflect the returned state.
+    startButton.disabled =
+      hostActionBusy ||
+      currentState !== "Stopped";
+
+    stopButton.disabled =
+      hostActionBusy ||
+      !["Starting", "Ready"].includes(currentState);
+  }
+
+  async function refreshHostStatus() {
+    if (hostRefreshBusy) return;
+
+    hostRefreshBusy = true;
+
+    try {
+      const response = await fetch(
+        "/api/system/status",
+        { cache: "no-store" }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      const host = data.processes?.stream_host;
+
+      renderHostStatus(host);
+
+    } catch (error) {
+      console.warn("Stream Host status unavailable:", error);
+      renderHostStatus(null);
+
+    } finally {
+      hostRefreshBusy = false;
+    }
+  }
+
+  async function refreshHostOutput() {
+    try {
+      const response = await fetch(
+        "/api/system/host/output?limit=100",
+        { cache: "no-store" }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      const log = $("hostLog");
+      const lines = Array.isArray(data.output)
+        ? data.output
+        : [];
+
+      const wasNearBottom =
+        log.scrollTop + log.clientHeight >=
+        log.scrollHeight - 20;
+
+      log.textContent = lines.length
+        ? lines.join("\n")
+        : "No process output yet.";
+
+      if (wasNearBottom) {
+        log.scrollTop = log.scrollHeight;
+      }
+
+    } catch (error) {
+      console.warn("Stream Host output unavailable:", error);
+      $("hostLog").textContent = "Process output unavailable.";
+    }
+  }
+
+  async function refreshHostPanel() {
+    await refreshHostStatus();
+
+    // Avoid downloading logs while the drawer is closed.
+    if (!$("settingsDrawer").classList.contains("hidden")) {
+      await refreshHostOutput();
+    }
+  }
+
+  async function runHostAction(endpoint) {
+    if (hostActionBusy) return;
+
+    hostActionBusy = true;
+    renderHostStatus({
+      state: hostProcessState,
+      pid: $("hostPid").textContent.replace("PID: ", ""),
+    });
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        let message = `HTTP ${response.status}`;
+
+        try {
+          const body = await response.json();
+          if (typeof body.detail === "string") {
+            message = body.detail;
+          }
+        } catch (_) {}
+
+        throw new Error(message);
+      }
+
+      const result = await response.json();
+
+      if (result.process) {
+        renderHostStatus(result.process);
+      }
+
+    } catch (error) {
+      console.error(error);
+      showToast(error.message);
+
+    } finally {
+      hostActionBusy = false;
+      await refreshHostPanel();
+    }
+  }
+
+  $("btnStartHost").addEventListener("click", () => {
+    runHostAction("/api/system/host/start");
+  });
+
+  $("btnStopHost").addEventListener("click", () => {
+    runHostAction("/api/system/host/stop");
+  });
+
+  $("btnRefreshHostLog").addEventListener("click", () => {
+    refreshHostPanel();
+  });
+
+  // Refresh independently of Design's WebSocket state.
+  // Process status always comes from the Python backend.
+  setInterval(refreshHostPanel, 1500);
+
+
   // -------------------------------------------------------------------
   // WebSocket & Boot
   // -------------------------------------------------------------------
@@ -2683,5 +2896,9 @@
   api("/api/state")
     .then((s) => applyState(s))
     .catch(() => {});
+
   connectWS();
+
+  // Initialize Python operational status.
+  refreshHostPanel();
 })();

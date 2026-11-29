@@ -1295,3 +1295,108 @@ body.projector-body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+   eWoodX Stream Host — Operational Control Panel
+   ============================================================ */
+
+.host-status-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  background: var(--beige);
+}
+
+.host-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.host-status-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.host-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--neutral-light);
+  flex-shrink: 0;
+}
+
+.host-status-dot.ready {
+  background: var(--ok);
+}
+
+.host-status-dot.starting,
+.host-status-dot.stopping {
+  background: #c78200;
+}
+
+.host-status-dot.stopped,
+.host-status-dot.unavailable {
+  background: var(--neutral-light);
+}
+
+.host-status-text {
+  font-weight: 700;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.host-pid {
+  font-size: 0.72rem;
+  color: var(--neutral);
+  white-space: nowrap;
+}
+
+.host-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.host-controls button {
+  min-width: 0;
+}
+
+.host-controls button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.host-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.host-log {
+  margin: 0;
+  padding: 10px;
+  min-height: 100px;
+  max-height: 180px;
+  overflow: auto;
+
+  background: var(--charcoal);
+  color: #e9e9e9;
+
+  border: 1px solid var(--ink);
+
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: 1.45;
+
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+

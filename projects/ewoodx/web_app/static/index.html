@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <!-- TOP SWISS HAIRLINE BAR -->
@@ -509,6 +509,88 @@
           </div>
         </div>
 
+
+        <!-- ============================================= -->
+        <!-- eWoodX Stream Host — Python Process Controls -->
+        <!-- ============================================= -->
+        <div class="drawer-sec" id="streamHostSection">
+
+          <span class="label-caps" data-i18n="sec_stream_host">
+            Stream Host
+          </span>
+
+          <div class="host-status-panel">
+
+            <div class="host-status-row">
+              <div class="host-status-left">
+                <span
+                  class="host-status-dot stopped"
+                  id="hostStatusDot"
+                ></span>
+
+                <span
+                  class="host-status-text"
+                  id="hostStatusText"
+                >
+                  Stopped
+                </span>
+              </div>
+
+              <span class="host-pid mono" id="hostPid">
+                PID: —
+              </span>
+            </div>
+
+            <div class="host-controls">
+
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                id="btnStartHost"
+                disabled
+                data-i18n="host_start"
+              >
+                Start Host
+              </button>
+
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                id="btnStopHost"
+                disabled
+                data-i18n="host_stop"
+              >
+                Stop Host
+              </button>
+
+            </div>
+
+            <div class="host-log-header">
+              <span class="label-caps" data-i18n="host_output">
+                Process Output
+              </span>
+
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                id="btnRefreshHostLog"
+                data-i18n="host_refresh"
+              >
+                Refresh
+              </button>
+            </div>
+
+            <pre
+              class="host-log mono"
+              id="hostLog"
+              aria-label="Stream Host process output"
+            >Waiting for status...</pre>
+
+          </div>
+
+        </div>
+
+
         <!-- Projector & eWoodX Stream -->
         <div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_projector">Proyector y eWoodX Stream</span>
@@ -576,6 +658,6 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
