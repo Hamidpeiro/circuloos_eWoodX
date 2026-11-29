@@ -33,6 +33,10 @@ from projects.ewoodx.operations.design_composer import (
 )
 from projects.ewoodx.operations.design.sandbox_runtime import EWoodXSandbox
 
+from projects.ewoodx.web_app.process_manager import (
+    WebProcessManager,
+)
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # ---------------------------------------------------------------------
@@ -59,6 +63,25 @@ def create_app(
     )
     app.state.session = session
     app.state.sandbox = sandbox
+
+    # ---------------------------------------------------------
+    # Application-managed operational processes
+    # ---------------------------------------------------------
+
+    process_manager = WebProcessManager()
+
+    process_manager.register(
+        process_id="stream_host",
+        module=(
+            "projects.ewoodx.entrypoints."
+            "stream_host_entrypoint"
+        ),
+        shutdown_command="shutdown",
+        shutdown_timeout=5.0,
+        ready_marker="Stream host started successfully.",
+    )
+
+    app.state.process_manager = process_manager
 
     if sandbox is not None:
         # Auto-connect middleware to the local sandbox EWoodXStreamHost
@@ -91,7 +114,18 @@ def create_app(
 
     @app.on_event("shutdown")
     async def _on_shutdown() -> None:
+
+        # Stop Design's connection first.
         session.stop()
+
+        # Stop all application-managed processes.
+        # Run blocking subprocess shutdown outside
+        # FastAPI's event loop.
+        await asyncio.to_thread(
+            process_manager.stop_all
+        )
+
+        # Stop the independent sandbox, if enabled.
         if sandbox is not None:
             sandbox.stop()
 
@@ -108,6 +142,156 @@ def create_app(
     @app.get("/api/state")
     async def get_state() -> JSONResponse:
         return JSONResponse(session.get_state_snapshot())
+
+    # =========================================================
+    # SYSTEM — OPERATIONAL PROCESS MANAGEMENT
+    # =========================================================
+
+    @app.get("/api/system/status")
+    async def get_system_status() -> JSONResponse:
+        """
+        Return the status of application-managed processes.
+
+        The Design Composer remains independent.
+        """
+
+        return JSONResponse(
+            {
+                "processes": process_manager.get_status(),
+                "sandbox_enabled": sandbox is not None,
+            }
+        )
+
+    # ---------------------------------------------------------
+    # Stream Host output
+    # ---------------------------------------------------------
+
+    @app.get("/api/system/host/output")
+    async def get_stream_host_output(
+        limit: int = Query(
+            default=100,
+            ge=1,
+            le=500,
+        ),
+    ) -> JSONResponse:
+        """
+        Return recent Stream Host console output.
+        """
+
+        host = process_manager.get("stream_host")
+
+        return JSONResponse(
+            {
+                "process_id": "stream_host",
+                "status": host.get_status(),
+                "output": host.get_output(limit),
+            }
+        )
+
+    # ---------------------------------------------------------
+    # Start Stream Host
+    # ---------------------------------------------------------
+
+    @app.post("/api/system/host/start")
+    async def start_stream_host() -> JSONResponse:
+        """
+        Start the existing Stream Host entrypoint.
+
+        The sandbox manages its own host and must not
+        start another application-managed host.
+        """
+
+        if sandbox is not None:
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The design sandbox already manages "
+                    "its own Stream Host."
+                ),
+            )
+
+        host = process_manager.get("stream_host")
+
+        if host.is_running:
+
+            raise HTTPException(
+                status_code=409,
+                detail="Stream Host is already running.",
+            )
+
+        started = await asyncio.to_thread(
+            process_manager.start,
+            "stream_host",
+            ["--app-mode"],
+        )
+
+        if not started:
+
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "message": "Failed to start Stream Host.",
+                    "status": host.get_status(),
+                },
+            )
+
+        return JSONResponse(
+            {
+                "started": True,
+                "process": host.get_status(),
+            }
+        )
+
+    # ---------------------------------------------------------
+    # Stop Stream Host
+    # ---------------------------------------------------------
+
+    @app.post("/api/system/host/stop")
+    async def stop_stream_host() -> JSONResponse:
+        """
+        Gracefully stop the application-managed Stream Host.
+        """
+
+        host = process_manager.get("stream_host")
+
+        if not host.is_running:
+
+            raise HTTPException(
+                status_code=409,
+                detail="Stream Host is not running.",
+            )
+
+        # Do not disconnect an active Design stream.
+        # The user should disconnect it first.
+        if session.stream_bridge.connected:
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Disconnect the Design stream "
+                    "before stopping the Stream Host."
+                ),
+            )
+
+        stopped = await asyncio.to_thread(
+            process_manager.stop,
+            "stream_host",
+        )
+
+        if not stopped:
+
+            raise HTTPException(
+                status_code=500,
+                detail="Stream Host shutdown failed.",
+            )
+
+        return JSONResponse(
+            {
+                "stopped": True,
+                "process": host.get_status(),
+            }
+        )
 
     @app.get("/api/scenarios")
     async def list_scenarios() -> JSONResponse:
