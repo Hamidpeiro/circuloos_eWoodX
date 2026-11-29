@@ -306,6 +306,7 @@
   // -------------------------------------------------------------------
   let state = null;
   let ws = null;
+  let selectingDesignElement = false;
   let currentView = urlParams.get("view") || "split";
   let projectorWin = null;
   let promptedDesignId = null;
@@ -476,8 +477,44 @@
     }
   }
 
+
+  function updateDesignEditingUI() {
+    if (!state) return;
+    const cfg = state.snap_config || {};
+    const snap = state.snap_result;
+    [
+      ["snapEnabled", "enabled"],
+      ["snapEdges", "snap_edges"],
+      ["snapCenter", "snap_center"],
+      ["snapPriorBoards", "snap_prior_boards"],
+      ["snapAngle", "snap_angle"],
+    ].forEach(([id, key]) => {
+      const el = $(id);
+      if (el && cfg[key] !== undefined) el.checked = !!cfg[key];
+    });
+    syncInput("snapThreshold", cfg.threshold_mm ?? 18);
+    syncInput("snapMargin", cfg.margin_mm ?? 0);
+    $("snapStatus").textContent = snap?.snapped
+      ? snap.summary || "Snapped"
+      : cfg.enabled ? "Snapping ready" : "Snapping disabled";
+
+    const editable = !!state.can_edit_design;
+    const selectedId = state.selected_element_id;
+    $("selectedElementLabel").value = selectedId || "None";
+    $("btnApplyElementEdit").disabled = !editable || !selectedId;
+    $("btnDeleteElement").disabled = !editable || !selectedId;
+    $("btnUndoElement").disabled = !editable || !state.can_undo_design;
+    $("btnClearElementSelection").disabled = !selectedId;
+    $("elementSelectMode").disabled = !editable;
+    if (!editable && selectingDesignElement) {
+      selectingDesignElement = false;
+      $("elementSelectMode").checked = false;
+    }
+  }
+
   function updateUI() {
     if (!state) return;
+    updateDesignEditingUI();
     const b = state.board;
     const d = state.design;
     const tr = state.transform;
@@ -1093,6 +1130,45 @@
   // -------------------------------------------------------------------
   // Render Left Pane: Swiss Drafting Table + Master Drawing + Hatched Eliminated Boards + Active Board
   // -------------------------------------------------------------------
+
+  // Geometry selection works in already-transformed workspace millimeters.
+  function distanceToSegment(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function findDesignElementAt(wx, wy) {
+    const polylines = state?.mosaic?.world_design?.polylines || [];
+    let nearestId = null;
+    let nearestDistance = Math.max(3, 9 / cam.zoom);
+    polylines.forEach((pl) => {
+      if (!pl.id || !Array.isArray(pl.points) || pl.points.length < 2) return;
+      for (let i = 0; i < pl.points.length - 1; i++) {
+        const a = pl.points[i];
+        const b = pl.points[i + 1];
+        const distance = distanceToSegment(wx, wy, a[0], a[1], b[0], b[1]);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestId = pl.id;
+        }
+      }
+      if (pl.closed && pl.points.length > 2) {
+        const a = pl.points[pl.points.length - 1];
+        const b = pl.points[0];
+        const distance = distanceToSegment(wx, wy, a[0], a[1], b[0], b[1]);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestId = pl.id;
+        }
+      }
+    });
+    return nearestId;
+  }
+
   function renderOverview() {
     if (!state || $("overviewPane").classList.contains("hidden")) return;
     const { w, h, dpr } = resizeCanvas(overviewCanvas);
@@ -1177,16 +1253,48 @@
         ctx.restore();
       }
 
-      // Vector polylines
+      // Vector polylines: selected elements get a distinct outline.
       (m.world_design.polylines || []).forEach((pl) => {
-        if (pl.points.length < 2) return;
+        if (!pl.points || pl.points.length < 2) return;
+        const selected = !!pl.id && pl.id === state.selected_element_id;
         ctx.beginPath();
         ctx.moveTo(pl.points[0][0], pl.points[0][1]);
-        for (let i = 1; i < pl.points.length; i++) ctx.lineTo(pl.points[i][0], pl.points[i][1]);
-        ctx.strokeStyle = pl.role === "mill" ? "#2C6782" : "#B83A2E";
-        ctx.lineWidth = (pl.role === "mill" ? 1.5 : 1.9) / cam.zoom;
+        for (let i = 1; i < pl.points.length; i++) {
+          ctx.lineTo(pl.points[i][0], pl.points[i][1]);
+        }
+        if (pl.closed) ctx.closePath();
+        ctx.strokeStyle = selected ? "#E8B024" : pl.role === "mill" ? "#2C6782" : "#B83A2E";
+        ctx.lineWidth = (selected ? 4.0 : pl.role === "mill" ? 1.5 : 1.9) / cam.zoom;
         ctx.stroke();
+        if (selected) {
+          ctx.save();
+          ctx.setLineDash([8 / cam.zoom, 4 / cam.zoom]);
+          ctx.strokeStyle = "#111111";
+          ctx.lineWidth = 1 / cam.zoom;
+          ctx.stroke();
+          ctx.restore();
+        }
       });
+
+      // Display visual snap guides on the overview only, never in projector geometry.
+      const snapResult = state.snap_result;
+      if (snapResult?.snapped && Array.isArray(snapResult.guides)) {
+        ctx.save();
+        ctx.strokeStyle = "#0C93B5";
+        ctx.lineWidth = 1.5 / cam.zoom;
+        ctx.setLineDash([8 / cam.zoom, 5 / cam.zoom]);
+        // The preview uses a temporary drag translation; guides are in absolute world space.
+        ctx.translate(-dragDx, -dragDy);
+        snapResult.guides.forEach((guide) => {
+          const pts = guide.points || [];
+          if (pts.length < 2) return;
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
 
       // Vector points
       const pr = 4.5 / cam.zoom;
@@ -1240,7 +1348,7 @@
           const badgeH = 34 / cam.zoom;
           ctx.save();
           ctx.fillStyle = isBeingReviewed ? "#111111" : "rgba(255, 255, 255, 0.95)";
-          ctx.strokeStyle = isBeingReviewed ? "#111111" : "#8C674B";
+                    ctx.strokeStyle = isBeingReviewed ? "#111111" : "#8C674B";
           ctx.lineWidth = 1.2 / cam.zoom;
           ctx.fillRect(cx - badgeW * 0.5, cy - badgeH * 0.5, badgeW, badgeH);
           ctx.strokeRect(cx - badgeW * 0.5, cy - badgeH * 0.5, badgeW, badgeH);
@@ -1690,7 +1798,7 @@
     if (trimPolys.length) {
       const trimPat = ctx.createPattern(trimHatchCanvas, "repeat");
       trimPolys.forEach((tp) => {
-        const poly = tp.polygon_mm;
+                const poly = tp.polygon_mm;
         if (!poly || poly.length < 3) return;
         ctx.save();
         ctx.beginPath();
@@ -1865,7 +1973,9 @@
     drag.moved = false;
 
     const isPanBtn = ev.button === 1 || ev.button === 2 || ev.shiftKey;
-    if (isPanBtn || !state.design || state.transform.locked_to_board) {
+    if (selectingDesignElement && !isPanBtn && state.design && state.can_edit_design) {
+      drag.mode = "select";
+    } else if (isPanBtn || !state.design || state.transform.locked_to_board || selectingDesignElement) {
       drag.mode = "pan";
       drag.startOffX = cam.panX;
       drag.startOffY = cam.panY;
@@ -1927,12 +2037,27 @@
       const fy = liveOffY;
       liveOffX = null;
       liveOffY = null;
-      postJson("/api/transform", { offset_x_mm: fx, offset_y_mm: fy });
+      postJson("/api/transform", {
+        offset_x_mm: fx,
+        offset_y_mm: fy,
+        snap: !!state?.snap_config?.enabled,
+      }).catch((error) => console.error(error));
       return;
     }
 
     liveOffX = null;
     liveOffY = null;
+
+    if (mode === "select") {
+      if (!moved && state.can_edit_design) {
+        const rect = overviewCanvas.getBoundingClientRect();
+        const [wx, wy] = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+        postJson("/api/design/element/select", {
+          element_id: findDesignElementAt(wx, wy),
+        }).catch((error) => console.error(error));
+      }
+      return;
+    }
 
     // Click tile in uniform mosaic mode
     if (!moved && state && state.mosaic_config.mode === "mosaic" && state.mosaic.tiles.length) {
@@ -2125,6 +2250,7 @@
   // -------------------------------------------------------------------
   // Button Wiring (Core 4 Kiosk Actions + Canvas Tools + Drawer)
   // -------------------------------------------------------------------
+
   document.querySelectorAll(".nav-tab").forEach((b) => {
     b.addEventListener("click", () => setView(b.dataset.view));
   });
@@ -2404,10 +2530,112 @@
     window.open("/api/export/projector-json", "_blank");
   });
 
+
+  // -------------------------------------------------------------------
+  // Design Snapping & Individual Element Editing
+  // -------------------------------------------------------------------
+  [
+    ["snapEnabled", "enabled"],
+    ["snapEdges", "snap_edges"],
+    ["snapCenter", "snap_center"],
+    ["snapPriorBoards", "snap_prior_boards"],
+    ["snapAngle", "snap_angle"],
+  ].forEach(([id, key]) => {
+    $(id).addEventListener("change", (ev) => {
+      postJson("/api/snap/config", { [key]: ev.target.checked })
+        .catch((error) => console.error(error));
+    });
+  });
+
+  $("snapThreshold").addEventListener("change", (ev) => {
+    const value = Number(ev.target.value);
+    if (!Number.isFinite(value) || value < 2 || value > 80) return;
+    postJson("/api/snap/config", { threshold_mm: value })
+      .catch((error) => console.error(error));
+  });
+
+  $("snapMargin").addEventListener("change", (ev) => {
+    const value = Number(ev.target.value);
+    if (!Number.isFinite(value) || value < 0 || value > 150) return;
+    postJson("/api/snap/config", { margin_mm: value })
+      .catch((error) => console.error(error));
+  });
+
+  $("elementSelectMode").addEventListener("change", (ev) => {
+    selectingDesignElement = !!ev.target.checked;
+    overviewCanvas.style.cursor = selectingDesignElement ? "crosshair" : "";
+  });
+
+  $("btnClearElementSelection").addEventListener("click", () => {
+    postJson("/api/design/element/select", { element_id: null })
+      .catch((error) => console.error(error));
+  });
+
+  $("btnApplyElementEdit").addEventListener("click", async () => {
+    const elementId = state?.selected_element_id;
+    if (!elementId || !state.can_edit_design) return;
+    const dx = Number($("elementMoveX").value);
+    const dy = Number($("elementMoveY").value);
+    const rotation = Number($("elementRotation").value);
+    const scale = Number($("elementScale").value);
+    if (![dx, dy, rotation, scale].every(Number.isFinite) || scale <= 0 || scale > 20) {
+      alert("Please enter valid transformation values.");
+      return;
+    }
+    try {
+      await postJson("/api/design/element/edit", {
+        element_id: elementId,
+        action: "transform",
+        delta_x_mm: dx,
+        delta_y_mm: dy,
+        delta_rotation_deg: rotation,
+        scale_factor: scale,
+      });
+      $("elementMoveX").value = "0";
+      $("elementMoveY").value = "0";
+      $("elementRotation").value = "0";
+      $("elementScale").value = "1";
+    } catch (error) {
+      console.error(error);
+    }
+  });
+
+  $("btnDeleteElement").addEventListener("click", async () => {
+    const elementId = state?.selected_element_id;
+    if (!elementId || !state.can_edit_design) return;
+    if (!confirm(`Delete design element ${elementId}?`)) return;
+    try {
+      await postJson("/api/design/element/edit", {
+        element_id: elementId,
+        action: "delete",
+      });
+    } catch (error) {
+      console.error(error);
+    }
+  });
+
+  $("btnUndoElement").addEventListener("click", () => {
+    if (!state?.can_undo_design || !state.can_edit_design) return;
+    postJson("/api/design/element/undo")
+      .catch((error) => console.error(error));
+  });
+
   // Keyboard shortcuts
   window.addEventListener("keydown", (ev) => {
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
     if (!state) return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+      if (state.can_undo_design && state.can_edit_design) {
+        ev.preventDefault();
+        $("btnUndoElement").click();
+      }
+      return;
+    }
+    if (ev.key === "Delete" && state.selected_element_id && state.can_edit_design) {
+      ev.preventDefault();
+      $("btnDeleteElement").click();
+      return;
+    }
     if (ev.key === "ArrowRight") {
       ev.preventDefault();
       $("btnNextTile").click();
