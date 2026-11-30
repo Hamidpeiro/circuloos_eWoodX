@@ -14,6 +14,7 @@
       next: "Next",
       view_split: "Split",
       view_table: "Table",
+      view_sensing: "Sensing",
       view_projector: "Projector",
       hint: "Drag drawing · Next stamps board as done · Scan next board of any size",
       hint_mosaic: "Drag drawing · Click tile to project",
@@ -114,6 +115,7 @@
       next: "Siguiente",
       view_split: "Dividida",
       view_table: "Mesa",
+      view_sensing: "Sensing",
       view_projector: "Proyector",
       hint: "Arrastra el dibujo · Siguiente marca la tabla como hecha · Escanea cualquier tamaño",
       hint_mosaic: "Arrastra el dibujo · Clic en baldosa para proyectar",
@@ -214,6 +216,7 @@
       next: "Volgende",
       view_split: "Gesplitst",
       view_table: "Tafel",
+      view_sensing: "Sensing",
       view_projector: "Projector",
       hint: "Sleep tekening · Volgende markeert plank als klaar · Scan elk formaat",
       hint_mosaic: "Sleep tekening · Klik op tegel om te projecteren",
@@ -2238,22 +2241,83 @@
   // -------------------------------------------------------------------
   function setView(view) {
     currentView = view;
+
     document.querySelectorAll(".nav-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.view === view);
+      b.classList.toggle(
+        "active",
+        b.dataset.view === view
+      );
     });
+
     const sv = $("stageViews");
-    sv.classList.toggle("split", view === "split");
-    $("overviewPane").classList.toggle("hidden", view === "projector" || view === "opencv" || view === "parts");
-    $("previewPane").classList.toggle("hidden", view === "overview" || view === "opencv" || view === "parts");
-    $("opencvPane").classList.toggle("hidden", view !== "opencv");
-    $("partsPane").classList.toggle("hidden", view !== "parts");
+
+    sv.classList.toggle(
+      "split",
+      view === "split"
+    );
+
+    // Design overview is visible only in
+    // Split and Table views.
+
+    $("overviewPane").classList.toggle(
+      "hidden",
+      !["split", "overview"].includes(view)
+    );
+
+    // Design projector preview is visible only
+    // in Split and Projector views.
+
+    $("previewPane").classList.toggle(
+      "hidden",
+      !["split", "projector"].includes(view)
+    );
+
+    // Existing OpenCV sandbox view.
+
+    $("opencvPane").classList.toggle(
+      "hidden",
+      view !== "opencv"
+    );
+
+    // Existing assembly parts view.
+
+    $("partsPane").classList.toggle(
+      "hidden",
+      view !== "parts"
+    );
+
+    // New live sensing view.
+
+    $("sensingPane").classList.toggle(
+      "hidden",
+      view !== "sensing"
+    );
+
+    window.eWoodXSensingViewer?.setActive(
+      view === "sensing"
+    );
+
+    // Preserve existing OpenCV sandbox refresh.
 
     clearInterval(opencvTimer);
+
+    opencvTimer = null;
+
     if (view === "opencv") {
+
       refreshOpencvFrame(true);
-      opencvTimer = setInterval(() => refreshOpencvFrame(false), 900);
-    } else {
-      if (state) updateUI();
+
+      opencvTimer = setInterval(
+        () => refreshOpencvFrame(false),
+        900
+      );
+
+    } else if (view !== "sensing") {
+
+      if (state) {
+        updateUI();
+      }
+
       setTimeout(() => {
         fitOverviewCamera();
         renderAll();
@@ -2762,10 +2826,16 @@
       // for the independent sensing panel.
       window.eWoodXSensingPanel?.updateSystemStatus(data);
 
+      // Reuse the same status response for
+      // the live sensing viewer.
+
+      window.eWoodXSensingViewer?.updateSystemStatus(data);
+
     } catch (error) {
       console.warn("Stream Host status unavailable:", error);
       renderHostStatus(null);
       window.eWoodXSensingPanel?.updateSystemStatus(null);
+      window.eWoodXSensingViewer?.updateSystemStatus(null);
 
     } finally {
       hostRefreshBusy = false;
@@ -2895,8 +2965,19 @@
   }
 
   applyLanguage(lang);
-  if (["split", "overview", "projector", "parts"].includes(currentView)) {
+  if (
+    [
+      "split",
+      "overview",
+      "sensing",
+      "projector",
+      "parts",
+      "opencv",
+    ].includes(currentView)
+  ) {
     setView(currentView);
+  } else {
+    setView("split");
   }
   api("/api/state")
     .then((s) => applyState(s))

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=13" />
+  <link rel="stylesheet" href="/static/styles.css?v=14" />
 </head>
 <body>
   <!-- TOP SWISS HAIRLINE BAR -->
@@ -24,6 +24,7 @@
     <nav class="nav-tabs" aria-label="View">
       <button class="nav-tab active" data-view="split" data-i18n="view_split">Dividida</button>
       <button class="nav-tab" data-view="overview" data-i18n="view_table">Mesa</button>
+      <button class="nav-tab" data-view="sensing" data-i18n="view_sensing">Sensing</button>
       <button class="nav-tab" data-view="projector" data-i18n="view_projector">Proyector</button>
       <button class="nav-tab" data-view="parts" id="tabPartsView">
         <span data-i18n="view_parts">Piezas</span>
@@ -86,6 +87,30 @@
         <div class="pane dark" id="previewPane">
           <div class="pane-caption" id="previewCaption">PROYECTOR · #1</div>
           <canvas id="previewCanvas"></canvas>
+        </div>
+
+        <!-- Live Sensing Preview -->
+        <div class="pane dark sensing-view hidden" id="sensingPane">
+
+          <div class="pane-caption">
+            eWoodX · SENSING
+          </div>
+
+          <img
+            id="sensingFrameImg"
+            class="opencv-img sensing-frame"
+            alt="eWoodX live sensing preview"
+          />
+
+          <div class="sensing-view-message" id="sensingViewMessage">
+            Waiting for sensing...
+          </div>
+
+          <div class="sensing-view-indicator" id="sensingViewIndicator">
+            <span class="sensing-view-dot" id="sensingViewDot"></span>
+            <span id="sensingViewStatus">Stopped</span>
+          </div>
+
         </div>
 
         <!-- Sandbox OpenCV Real eWoodX ProjectorRenderer Frame -->
@@ -834,7 +859,8 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=13"></script>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/sensing_panel.js?v=14"></script>
+  <script src="/static/sensing_viewer.js?v=14"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>
