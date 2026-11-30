@@ -41,6 +41,10 @@ from projects.ewoodx.web_app.workspace_routes import (
     router as workspace_router,
 )
 
+from projects.ewoodx.web_app.sensing_routes import (
+    router as sensing_router,
+)
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # ---------------------------------------------------------------------
@@ -84,6 +88,30 @@ def create_app(
         shutdown_timeout=5.0,
         ready_marker="Stream host started successfully.",
     )
+
+    # ---------------------------------------------------------
+    # Sensing process
+    # ---------------------------------------------------------
+
+    process_manager.register(
+        process_id="sensing",
+        module=(
+            "projects.ewoodx.entrypoints."
+            "sensing_entrypoint_stream"
+        ),
+        shutdown_command="q",
+        shutdown_timeout=15.0,
+        ready_marker="Sensing composer started.",
+    )
+
+    # Shared lock for operational start/stop requests.
+    # Prevent concurrent API calls from racing against
+    # Host and sensing lifecycle decisions.
+    app.state.operational_lock = asyncio.Lock()
+
+    # The active sensing process owns this configuration.
+    # It is not a replacement for the sensing composer.
+    app.state.sensing_streaming = False
 
     app.state.process_manager = process_manager
 
@@ -139,6 +167,10 @@ def create_app(
 
     app.include_router(
         workspace_router
+    )
+    
+    app.include_router(
+        sensing_router
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -206,54 +238,45 @@ def create_app(
 
     @app.post("/api/system/host/start")
     async def start_stream_host() -> JSONResponse:
-        """
-        Start the existing Stream Host entrypoint.
 
-        The sandbox manages its own host and must not
-        start another application-managed host.
-        """
+        async with app.state.operational_lock:
 
-        if sandbox is not None:
+            if sandbox is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The design sandbox already manages "
+                        "its own Stream Host."
+                    ),
+                )
 
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "The design sandbox already manages "
-                    "its own Stream Host."
-                ),
+            host = process_manager.get("stream_host")
+
+            if host.is_running:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stream Host is already running.",
+                )
+
+            started = await asyncio.to_thread(
+                process_manager.start,
+                "stream_host",
+                ["--app-mode"],
             )
 
-        host = process_manager.get("stream_host")
+            if not started:
+                raise HTTPException(
+                    status_code=500,
+                    detail={
+                        "message": "Failed to start Stream Host.",
+                        "status": host.get_status(),
+                    },
+                )
 
-        if host.is_running:
-
-            raise HTTPException(
-                status_code=409,
-                detail="Stream Host is already running.",
-            )
-
-        started = await asyncio.to_thread(
-            process_manager.start,
-            "stream_host",
-            ["--app-mode"],
-        )
-
-        if not started:
-
-            raise HTTPException(
-                status_code=500,
-                detail={
-                    "message": "Failed to start Stream Host.",
-                    "status": host.get_status(),
-                },
-            )
-
-        return JSONResponse(
-            {
+            return JSONResponse({
                 "started": True,
                 "process": host.get_status(),
-            }
-        )
+            })
 
     # ---------------------------------------------------------
     # Stop Stream Host
@@ -261,49 +284,56 @@ def create_app(
 
     @app.post("/api/system/host/stop")
     async def stop_stream_host() -> JSONResponse:
-        """
-        Gracefully stop the application-managed Stream Host.
-        """
 
-        host = process_manager.get("stream_host")
+        async with app.state.operational_lock:
 
-        if not host.is_running:
+            host = process_manager.get("stream_host")
+            sensing = process_manager.get("sensing")
 
-            raise HTTPException(
-                status_code=409,
-                detail="Stream Host is not running.",
+            if not host.is_running:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stream Host is not running.",
+                )
+
+            # Preserve the existing Design protection.
+            if session.stream_bridge.connected:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Disconnect the Design stream "
+                        "before stopping the Stream Host."
+                    ),
+                )
+
+            # Preserve the sensing dependency.
+            if (
+                sensing.is_running
+                and app.state.sensing_streaming
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Stop streaming sensing before "
+                        "stopping the Stream Host."
+                    ),
+                )
+
+            stopped = await asyncio.to_thread(
+                process_manager.stop,
+                "stream_host",
             )
 
-        # Do not disconnect an active Design stream.
-        # The user should disconnect it first.
-        if session.stream_bridge.connected:
+            if not stopped:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Stream Host shutdown failed.",
+                )
 
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Disconnect the Design stream "
-                    "before stopping the Stream Host."
-                ),
-            )
-
-        stopped = await asyncio.to_thread(
-            process_manager.stop,
-            "stream_host",
-        )
-
-        if not stopped:
-
-            raise HTTPException(
-                status_code=500,
-                detail="Stream Host shutdown failed.",
-            )
-
-        return JSONResponse(
-            {
+            return JSONResponse({
                 "stopped": True,
                 "process": host.get_status(),
-            }
-        )
+            })
 
     @app.get("/api/scenarios")
     async def list_scenarios() -> JSONResponse:
