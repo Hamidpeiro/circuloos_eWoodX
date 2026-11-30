@@ -223,6 +223,7 @@ def build_ewoodx_projector_payload(
     mosaic_result: dict[str, Any],
     show_board_contour: bool = True,
     colors: dict[str, str] | None = None,
+    raster_projection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build a complete geometry dictionary compatible with eWoodX
@@ -275,6 +276,12 @@ def build_ewoodx_projector_payload(
             "projection_window": mosaic_result.get("projection_window"),
         },
     }
+
+    # Optional design raster for the native physical projector.
+    # Existing GH and vector-only payloads remain unchanged.
+    if raster_projection is not None:
+        payload["raster_projection"] = raster_projection
+        
     return payload
 
 

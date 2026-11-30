@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import base64
 import threading
 from typing import Any, Callable
 
@@ -309,6 +310,10 @@ class EWoodXDesignComposer:
         self.board_summary: dict[str, Any] = extract_board_summary(self.measurement)
 
         self.design: ParsedDesign | None = None
+        # Cache the image encoding for Design -> physical Projector streaming.
+        # Geometry changes must not trigger PNG re-encoding.
+        self._raster_stream_cache_key: tuple[Any, ...] | None = None
+        self._raster_stream_cache_png_b64: str | None = None
         self.transform = DesignTransform()
         self.mosaic = MosaicConfig(mode="progressive")
         self.completed_regions: list[CompletedRegion] = []
@@ -420,6 +425,81 @@ class EWoodXDesignComposer:
         else:
             self.last_rescan = None
 
+    def _build_stream_raster_locked(
+        self,
+        mosaic_result: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """
+        Build optional raster information for the existing projector payload.
+
+        Reuses the Design Composer's PNG processing and the Mosaic Engine's
+        placement/clipping metadata. Does not modify the original image.
+
+        Caller must hold self._lock.
+        """
+        design = self.design
+
+        if (
+            design is None
+            or not design.has_raster
+            or design.raster_png_bytes is None
+        ):
+            return None
+
+        projection_geometry = mosaic_result.get("projection_geometry") or {}
+        raster_transform = projection_geometry.get("raster_transform")
+
+        if not isinstance(raster_transform, dict):
+            return None
+
+        mode = str(
+            self.projector_display.get(
+                "raster_mode",
+                "invert_high_contrast",
+            )
+        )
+
+        if mode not in (
+            "original",
+            "binary_white",
+            "invert_high_contrast",
+        ):
+            mode = "invert_high_contrast"
+
+        opacity = float(
+            self.projector_display.get(
+                "raster_opacity",
+                0.9,
+            )
+        )
+        opacity = max(0.0, min(1.0, opacity))
+
+        # The actual image may change when a design is re-imported.
+        # hash(bytes) avoids relying only on a mutable design identifier.
+        cache_key = (
+            id(design),
+            hash(design.raster_png_bytes),
+            mode,
+        )
+
+        if (
+            self._raster_stream_cache_key != cache_key
+            or self._raster_stream_cache_png_b64 is None
+        ):
+            processed_png = self.get_processed_raster_png(mode)
+
+            self._raster_stream_cache_png_b64 = (
+                base64.b64encode(processed_png).decode("ascii")
+            )
+            self._raster_stream_cache_key = cache_key
+
+        return {
+            "encoding": "png_base64",
+            "png_base64": self._raster_stream_cache_png_b64,
+            "transform": copy.deepcopy(raster_transform),
+            "opacity": opacity,
+        }
+
     def _compute_snapshot_locked(self) -> dict[str, Any]:
         mosaic_result = MosaicEngine.compute(
             design=self.design,
@@ -449,10 +529,20 @@ class EWoodXDesignComposer:
                 prepared_part_ids=self.prepared_part_ids,
             )
 
+        raster_projection = self._build_stream_raster_locked(
+            mosaic_result
+        )
+
         ewoodx_payload = build_ewoodx_projector_payload(
             measurement=self.measurement,
             mosaic_result=mosaic_result,
-            show_board_contour=bool(self.projector_display.get("show_board_contour", True)),
+            show_board_contour=bool(
+                self.projector_display.get(
+                    "show_board_contour",
+                    True,
+                )
+            ),
+            raster_projection=raster_projection,
         )
 
         return {

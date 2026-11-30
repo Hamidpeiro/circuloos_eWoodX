@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import base64
 
 from projects.ewoodx.config import (
     PROJECTOR_WIDTH,
@@ -74,6 +75,11 @@ class ProjectorRenderer:
         self.show_grid = False
 
         self.window_created = False
+
+        # Cached PNG for the optional design raster layer.
+        # The stream may update geometry without changing the image.
+        self._raster_cache_encoded: str | None = None
+        self._raster_cache_image: np.ndarray | None = None
 
     # -------------------------------------------------------------
     # Geometry helpers
@@ -197,6 +203,375 @@ class ProjectorRenderer:
                     continue
 
             return candidates
+
+    def _decode_projection_raster(
+        self,
+        encoded_png: str,
+    ) -> np.ndarray | None:
+        """
+        Decode the optional Design Composer PNG.
+
+        Returns an OpenCV BGRA image, cached until the PNG changes.
+        """
+        if not isinstance(encoded_png, str) or not encoded_png:
+            return None
+
+        if (
+            encoded_png == self._raster_cache_encoded
+            and self._raster_cache_image is not None
+        ):
+            return self._raster_cache_image
+
+        try:
+            raw = base64.b64decode(
+                encoded_png,
+                validate=True,
+            )
+
+            buffer = np.frombuffer(raw, dtype=np.uint8)
+
+            image = cv2.imdecode(
+                buffer,
+                cv2.IMREAD_UNCHANGED,
+            )
+
+            if image is None:
+                return None
+
+            if image.ndim == 2:
+                image = cv2.cvtColor(
+                    image,
+                    cv2.COLOR_GRAY2BGRA,
+                )
+
+            elif image.ndim == 3 and image.shape[2] == 3:
+                image = cv2.cvtColor(
+                    image,
+                    cv2.COLOR_BGR2BGRA,
+                )
+
+            elif image.ndim != 3 or image.shape[2] != 4:
+                return None
+
+            self._raster_cache_encoded = encoded_png
+            self._raster_cache_image = image
+
+            return image
+
+        except (ValueError, TypeError, base64.binascii.Error):
+            return None
+
+    def _raster_clip_mask(
+        self,
+        transform: dict,
+        thickness_mm: float,
+        output_shape: tuple[int, int],
+    ) -> np.ndarray:
+        """
+        Build a projector-pixel clipping mask from world-mm geometry.
+
+        Supports:
+          - Mosaic projection rectangle
+          - Irregular board polygons
+          - Previously completed regions to exclude
+        """
+        height, width = output_shape
+
+        mask = np.full(
+            (height, width),
+            255,
+            dtype=np.uint8,
+        )
+
+        clip_polygons = transform.get("clip_polygons_mm")
+
+        if clip_polygons:
+            mask.fill(0)
+
+            for polygon in self._normalize_contours(clip_polygons):
+                polygon_px = self._world_to_projector(
+                    polygon,
+                    thickness_mm,
+                )
+
+                if not np.isfinite(polygon_px).all():
+                    continue
+
+                cv2.fillPoly(
+                    mask,
+                    [self._pixel_points(polygon_px)],
+                    255,
+                )
+
+        else:
+            window = transform.get("clip_window")
+
+            if isinstance(window, dict):
+                try:
+                    rectangle_mm = np.asarray(
+                        [
+                            [window["x0"], window["y0"]],
+                            [window["x1"], window["y0"]],
+                            [window["x1"], window["y1"]],
+                            [window["x0"], window["y1"]],
+                        ],
+                        dtype=np.float32,
+                    )
+
+                    rectangle_px = self._world_to_projector(
+                        rectangle_mm,
+                        thickness_mm,
+                    )
+
+                    if np.isfinite(rectangle_px).all():
+                        mask.fill(0)
+
+                        cv2.fillPoly(
+                            mask,
+                            [self._pixel_points(rectangle_px)],
+                            255,
+                        )
+
+                except (KeyError, TypeError, ValueError):
+                    pass
+
+        # In progressive mosaic mode, completed boards must not receive
+        # the currently active board's image again.
+        excluded = transform.get("exclude_polygons_mm")
+
+        if excluded:
+            for polygon in self._normalize_contours(excluded):
+                polygon_px = self._world_to_projector(
+                    polygon,
+                    thickness_mm,
+                )
+
+                if not np.isfinite(polygon_px).all():
+                    continue
+
+                cv2.fillPoly(
+                    mask,
+                    [self._pixel_points(polygon_px)],
+                    0,
+                )
+
+        return mask
+
+    def _render_projection_raster(
+        self,
+        canvas: np.ndarray,
+        raster: dict,
+        thickness_mm: float,
+    ) -> None:
+        """
+        Render a raster design onto the actual OpenCV projector frame.
+
+        The image is positioned in world millimeters first, then mapped
+        through ProjectorGeometry.world_to_projector(). Therefore it uses
+        the same calibration, offset, and thickness compensation as
+        the existing vector geometry.
+
+        The input canvas is modified in place.
+        """
+        if not isinstance(raster, dict):
+            return
+
+        if raster.get("encoding") != "png_base64":
+            return
+
+        transform = raster.get("transform")
+
+        if not isinstance(transform, dict):
+            return
+
+        try:
+            center_x = float(transform["center_x_mm"])
+            center_y = float(transform["center_y_mm"])
+            width_mm = float(transform["width_mm"])
+            height_mm = float(transform["height_mm"])
+            rotation_deg = float(
+                transform.get("rotation_deg", 0.0)
+            )
+            opacity = float(raster.get("opacity", 1.0))
+
+        except (KeyError, ValueError, TypeError):
+            return
+
+        if (
+            not np.isfinite(
+                [
+                    center_x,
+                    center_y,
+                    width_mm,
+                    height_mm,
+                    rotation_deg,
+                    opacity,
+                ]
+            ).all()
+            or width_mm <= 0.0
+            or height_mm <= 0.0
+        ):
+            return
+
+        opacity = max(0.0, min(1.0, opacity))
+
+        if opacity <= 0.0:
+            return
+
+        source_image = self._decode_projection_raster(
+            raster.get("png_base64", "")
+        )
+
+        if source_image is None:
+            return
+
+        source_height, source_width = source_image.shape[:2]
+
+        if source_width < 2 or source_height < 2:
+            return
+
+        # Four image corners, in their original pixel order.
+        source_corners = np.asarray(
+            [
+                [0.0, 0.0],
+                [float(source_width - 1), 0.0],
+                [
+                    float(source_width - 1),
+                    float(source_height - 1),
+                ],
+                [0.0, float(source_height - 1)],
+            ],
+            dtype=np.float32,
+        )
+
+        # The browser's existing Design transform applies:
+        # translate -> rotate -> flip -> draw image.
+        # Reproduce that geometric convention here.
+        sx = -1.0 if transform.get("flip_x", False) else 1.0
+        sy = -1.0 if transform.get("flip_y", False) else 1.0
+
+        local_corners_mm = np.asarray(
+            [
+                [-width_mm / 2.0, -height_mm / 2.0],
+                [width_mm / 2.0, -height_mm / 2.0],
+                [width_mm / 2.0, height_mm / 2.0],
+                [-width_mm / 2.0, height_mm / 2.0],
+            ],
+            dtype=np.float64,
+        )
+
+        local_corners_mm[:, 0] *= sx
+        local_corners_mm[:, 1] *= sy
+
+        angle = np.deg2rad(rotation_deg)
+
+        rotation = np.asarray(
+            [
+                [np.cos(angle), -np.sin(angle)],
+                [np.sin(angle), np.cos(angle)],
+            ],
+            dtype=np.float64,
+        )
+
+        world_corners_mm = (
+            local_corners_mm @ rotation.T
+        )
+
+        world_corners_mm[:, 0] += center_x
+        world_corners_mm[:, 1] += center_y
+
+        # IMPORTANT:
+        # Use the native projector's existing calibrated mapping.
+        projector_corners = self._world_to_projector(
+            world_corners_mm,
+            thickness_mm,
+        )
+
+        if (
+            projector_corners.shape != (4, 2)
+            or not np.isfinite(projector_corners).all()
+        ):
+            return
+
+        destination_corners = projector_corners.astype(
+            np.float32
+        )
+
+        perspective = cv2.getPerspectiveTransform(
+            source_corners,
+            destination_corners,
+        )
+
+        if not np.isfinite(perspective).all():
+            return
+
+        output_height, output_width = canvas.shape[:2]
+
+        # Premultiply the source colors by alpha before warping.
+        # This avoids dark fringes around transparent image edges.
+        source_float = source_image.astype(np.float32) / 255.0
+
+        source_alpha = source_float[:, :, 3]
+        premultiplied_color = (
+            source_float[:, :, :3]
+            * source_alpha[:, :, None]
+        )
+
+        warped_color = cv2.warpPerspective(
+            premultiplied_color,
+            perspective,
+            (output_width, output_height),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(0, 0, 0),
+        )
+
+        warped_alpha = cv2.warpPerspective(
+            source_alpha,
+            perspective,
+            (output_width, output_height),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+
+        # Clip in projector-pixel coordinates after calibration.
+        clipping_mask = self._raster_clip_mask(
+            transform,
+            thickness_mm,
+            (output_height, output_width),
+        )
+
+        clip_fraction = (
+            clipping_mask.astype(np.float32) / 255.0
+        )
+
+        alpha = np.clip(
+            warped_alpha * clip_fraction * opacity,
+            0.0,
+            1.0,
+        )
+
+        premultiplied = (
+            warped_color
+            * clip_fraction[:, :, None]
+            * opacity
+        )
+
+        background = (
+            canvas.astype(np.float32) / 255.0
+        )
+
+        composed = (
+            background * (1.0 - alpha[:, :, None])
+            + premultiplied
+        )
+
+        canvas[:] = np.clip(
+            composed * 255.0,
+            0,
+            255,
+        ).astype(np.uint8)
 
     # -------------------------------------------------------------
     # Main rendering
@@ -468,6 +843,20 @@ class ProjectorRenderer:
                 14,
                 2,
                 cv2.LINE_AA,
+            )
+
+        # ---------------------------------------------------------
+        # Optional Design raster projection
+        # ---------------------------------------------------------
+        # Draw raster beneath the machining geometry so the cut,
+        # mill, drilling, and label channels remain clearly visible.
+        raster_projection = data.get("raster_projection")
+
+        if isinstance(raster_projection, dict):
+            self._render_projection_raster(
+                canvas=canvas,
+                raster=raster_projection,
+                thickness_mm=thickness_mm,
             )
 
         # ---------------------------------------------------------
