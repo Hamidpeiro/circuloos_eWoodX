@@ -314,15 +314,30 @@ def create_app(
 
             host = process_manager.get("stream_host")
             sensing = process_manager.get("sensing")
+            projector = process_manager.get("projector")
+
+            # -------------------------------------------------
+            # Check whether Stream Host is running
+            # -------------------------------------------------
 
             if not host.is_running:
+
                 raise HTTPException(
                     status_code=409,
                     detail="Stream Host is not running.",
                 )
 
-            # Preserve the existing Design protection.
+            # -------------------------------------------------
+            # Design Stream dependency
+            # -------------------------------------------------
+
+            # The Design Composer is connected to the
+            # central Stream Host as a controller client.
+            #
+            # Disconnect Design before stopping the Host.
+
             if session.stream_bridge.connected:
+
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -331,11 +346,20 @@ def create_app(
                     ),
                 )
 
-            # Preserve the sensing dependency.
+            # -------------------------------------------------
+            # Sensing dependency
+            # -------------------------------------------------
+
+            # Streaming Sensing requires the Stream Host.
+            #
+            # Sensing with streaming disabled does not
+            # prevent the Host from stopping.
+
             if (
                 sensing.is_running
                 and app.state.sensing_streaming
             ):
+
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -344,22 +368,23 @@ def create_app(
                     ),
                 )
 
-            stopped = await asyncio.to_thread(
-                process_manager.stop,
-                "stream_host",
-            )
+            # -------------------------------------------------
+            # Physical Projector dependency
+            # -------------------------------------------------
 
-            # Do not stop the central Stream Host while a
-            # managed projector depends on streaming.
-
-            projector = process_manager.get(
-                "projector"
-            )
+            # The physical projector may use either:
+            #
+            # - Local runtime JSON monitoring
+            # - Live streaming from the central Host
+            #
+            # Only a projector launched with streaming
+            # enabled prevents the Host from stopping.
 
             if (
                 projector.is_running
                 and app.state.projector_streaming
             ):
+
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -368,11 +393,30 @@ def create_app(
                     ),
                 )
 
+            # -------------------------------------------------
+            # Stop Stream Host
+            # -------------------------------------------------
+
+            # All dependencies have been checked.
+            #
+            # Run blocking subprocess shutdown outside
+            # FastAPI's event loop.
+
+            stopped = await asyncio.to_thread(
+                process_manager.stop,
+                "stream_host",
+            )
+
             if not stopped:
+
                 raise HTTPException(
                     status_code=500,
                     detail="Stream Host shutdown failed.",
                 )
+
+            # -------------------------------------------------
+            # Response
+            # -------------------------------------------------
 
             return JSONResponse({
                 "stopped": True,
