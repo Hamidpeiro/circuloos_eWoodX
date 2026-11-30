@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
   <link rel="stylesheet" href="/static/styles.css?v=15" />
+
 </head>
 <body>
   <!-- TOP SWISS HAIRLINE BAR -->
@@ -294,6 +295,9 @@
         <!-- Progressive / Nesting Controls -->
         <div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_mode">Modo de proyección</span>
+<details class="settings-fold" id="projectionModeSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
           <select id="modeSelect">
             <option value="progressive" data-i18n="mode_progressive">Nesting progresivo (tablas distintas)</option>
             <option value="mosaic" data-i18n="mode_mosaic">Mosaico uniforme (cuadrícula fija)</option>
@@ -309,10 +313,15 @@
             <button class="btn-ghost btn-sm" id="btnCenterBoard" data-i18n="center">Centrar</button>
           </div>
         </div>
+</details>
+</div>
 
         <!-- Board / JSON Input -->
         <div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_board">Tabla (JSON)</span>
+<details class="settings-fold" id="boardSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
           <div class="row">
             <select id="boardScenarioSelect">
               <option value="board_1200x800">1200 × 800 mm (0°)</option>
@@ -338,10 +347,15 @@
             <button class="btn-ghost btn-sm" id="btnSbAutoFeed">Auto 3s</button>
           </div>
         </div>
+</details>
+</div>
 
         <!-- Drawing / DXF Units / PDF / Raster -->
         <div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_drawing">Dibujo</span>
+<details class="settings-fold" id="drawingSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
           <div class="row">
             <button class="btn-ghost btn-sm" id="btnAlignAngle" data-i18n="align_board">Alinear tabla</button>
             <button class="btn-ghost btn-sm" id="btnFlipX">Flip H</button>
@@ -533,6 +547,8 @@
             </div>
           </div>
         </div>
+</details>
+</div>
 
 
         <!-- ============================================= -->
@@ -590,7 +606,10 @@
 
             </div>
 
-            <div class="host-log-header">
+            <details class="settings-fold" id="streamHostDiagnostics">
+<summary>Diagnostics</summary>
+<div class="settings-fold-content">
+<div class="host-log-header">
               <span class="label-caps" data-i18n="host_output">
                 Process Output
               </span>
@@ -610,6 +629,8 @@
               id="hostLog"
               aria-label="Stream Host process output"
             >Waiting for status...</pre>
+</div>
+</details>
 
           </div>
 
@@ -635,7 +656,10 @@
               <span class="host-pid mono" id="sensingPid">PID: —</span>
             </div>
 
-            <!-- Workspace -->
+            <details class="settings-fold" id="sensingSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
+<!-- Workspace -->
             <div class="field">
               <label data-sensing-i18n="workspace_mode">Workspace mode</label>
               <select id="sensingWorkspaceMode">
@@ -728,7 +752,9 @@
                      placeholder="Full Windows file path" />
             </div>
 
-            <!-- Lifecycle -->
+            </div>
+</details>
+<!-- Lifecycle -->
             <div class="host-controls">
               <button type="button" class="btn-primary btn-sm"
                       id="btnStartSensing" disabled
@@ -774,7 +800,10 @@
 
             <div class="sensing-information" id="sensingMessage"></div>
 
-            <!-- Process output -->
+            <details class="settings-fold" id="sensingDiagnostics">
+<summary>Diagnostics</summary>
+<div class="settings-fold-content">
+<!-- Process output -->
             <div class="host-log-header">
               <span class="label-caps" data-sensing-i18n="output">
                 Sensing Output
@@ -788,7 +817,9 @@
             </div>
 
             <pre class="host-log mono" id="sensingLog"
-                 aria-label="Sensing process output">No process output yet.</pre>
+                 aria-label="Sensing process output">No process output yet.</pre></div>
+</details>
+
           </div>
         </div>
 
@@ -801,6 +832,9 @@
           <span class="label-caps">
             Design Preview
           </span>
+<details class="settings-fold" id="designPreviewSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
           
           <label class="check-line">
             <span data-i18n="show_board">
@@ -860,6 +894,8 @@
           </button>
 
         </div>
+</details>
+</div>
 
       
       <!-- ============================================= -->
@@ -872,7 +908,10 @@
           Design Stream
         </span>
 
-        <p class="operational-description">
+        <details class="settings-fold" id="designStreamSetup">
+<summary>Connection Setup</summary>
+<div class="settings-fold-content">
+<p class="operational-description">
           Connect the Design Composer to the central
           Stream Host as a geometry-producing client.
         </p>
@@ -901,7 +940,9 @@
 
         </div>
 
-        <div class="row">
+        </div>
+</details>
+<div class="row">
 
           <button
             type="button"
@@ -977,7 +1018,10 @@
 
           </div>
 
-          <label class="check-line">
+          <details class="settings-fold" id="physicalProjectorSetup">
+<summary>Projection Setup</summary>
+<div class="settings-fold-content">
+<label class="check-line">
             <span>Enable Streaming</span>
             <input
               type="checkbox"
@@ -1056,7 +1100,9 @@
             behavior without automatic geometry expiry.
           </p>
 
-          <div class="host-controls">
+          </div>
+</details>
+<div class="host-controls">
 
             <button
               type="button"
@@ -1083,7 +1129,10 @@
             id="projectorMessage"
           ></div>
 
-          <div class="host-log-header">
+          <details class="settings-fold" id="physicalProjectorDiagnostics">
+<summary>Diagnostics</summary>
+<div class="settings-fold-content">
+<div class="host-log-header">
 
             <span class="label-caps">
               Projector Output
@@ -1104,6 +1153,8 @@
             id="projectorLog"
             aria-label="Physical projector output"
           >No process output yet.</pre>
+</div>
+</details>
 
         </div>
 

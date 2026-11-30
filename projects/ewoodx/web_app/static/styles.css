@@ -1567,3 +1567,15 @@ body.projector-body {
   color: var(--cut);
 }
 
+/* Collapsible Settings panel — added for web app */
+/* Settings: collapsible Setup and Diagnostics sections */
+    .settings-fold { width:100%; min-width:0; border:1px solid var(--border); background:var(--beige); }
+    .settings-fold > summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; cursor:pointer; user-select:none; list-style:none; color:var(--neutral); font-size:.76rem; font-weight:600; }
+    .settings-fold > summary::-webkit-details-marker { display:none; }
+    .settings-fold > summary::after { content:"⌄"; font-size:1rem; transition:transform .15s ease; }
+    .settings-fold[open] > summary::after { transform:rotate(180deg); }
+    .settings-fold > summary:hover { color:var(--ink); }
+    .settings-fold > summary:focus-visible { outline:2px solid var(--ink); outline-offset:-2px; }
+    .settings-fold[open] > summary { border-bottom:1px solid var(--border); color:var(--ink); }
+    .settings-fold-content { display:flex; flex-direction:column; gap:12px; min-width:0; padding:12px; }
+    .settings-fold-content .field, .settings-fold-content .field-grid { min-width:0; }
