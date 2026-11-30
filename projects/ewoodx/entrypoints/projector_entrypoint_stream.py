@@ -39,6 +39,10 @@ from projects.ewoodx.operations.projector_composer import (
     EWoodXProjectorComposer,
 )
 
+from projects.ewoodx.operations.streaming.preview_frame_publisher import (
+    PreviewFramePublisher,
+)
+
 
 # =============================================================
 # PROJECTOR RUNTIME CONFIGURATION
@@ -143,7 +147,9 @@ class EWoodXProjectorEntrypoint:
         gh_timeout: float = GH_TIMEOUT,
         enable_streaming: bool = ENABLE_STREAMING,
         app_mode: bool = False,
-    ) -> None:
+        web_preview_path: Path | None = None,
+        web_preview_fps: float = 5.0,
+        ) -> None:
 
         self.homography_file = Path(
             homography_file
@@ -168,6 +174,27 @@ class EWoodXProjectorEntrypoint:
         self.app_mode = bool(
             app_mode
         )
+
+        # Optional browser preview.
+        # Disabled by default.
+
+        self.web_preview_path = (
+            Path(web_preview_path).resolve()
+            if web_preview_path is not None
+            else None
+        )
+
+        self.web_preview_fps = float(
+            web_preview_fps
+        )
+
+        if (
+            not math.isfinite(self.web_preview_fps)
+            or not 0.0 < self.web_preview_fps <= 30.0
+        ):
+            raise ValueError(
+                "web_preview_fps must be between 0 and 30."
+            )
 
     def run(self) -> None:
         """
@@ -196,10 +223,37 @@ class EWoodXProjectorEntrypoint:
             )
 
         # -----------------------------------------------------
-        # Existing projector composer
+        # Optional rendered-frame publisher
         # -----------------------------------------------------
 
+        preview_publisher = None
+
         try:
+
+            if self.web_preview_path is not None:
+
+                preview_publisher = PreviewFramePublisher(
+                    output_path=self.web_preview_path,
+                    max_fps=self.web_preview_fps,
+                )
+
+                print(
+                    "[Projector] Web preview enabled."
+                )
+
+                print(
+                    "[Projector] Preview output:",
+                    preview_publisher.output_path,
+                )
+
+                print(
+                    "[Projector] Preview FPS:",
+                    self.web_preview_fps,
+                )
+
+            # -------------------------------------------------
+            # Existing projector composer
+            # -------------------------------------------------
 
             composer = EWoodXProjectorComposer(
                 homography_file=self.homography_file,
@@ -208,6 +262,12 @@ class EWoodXProjectorEntrypoint:
                 file_poll_interval=self.file_poll_interval,
                 gh_timeout=self.gh_timeout,
                 enable_streaming=self.enable_streaming,
+
+                on_preview_frame=(
+                    preview_publisher.publish
+                    if preview_publisher is not None
+                    else None
+                ),
             )
 
             if self.app_mode:
@@ -224,6 +284,13 @@ class EWoodXProjectorEntrypoint:
 
             shutdown_event.set()
 
+            if preview_publisher is not None:
+
+                preview_publisher.close()
+
+                print(
+                    "[Projector] Web preview publisher closed."
+                )
 
 # =============================================================
 # COMMAND-LINE CONFIGURATION
@@ -355,6 +422,30 @@ def parse_arguments(
     )
 
     # ---------------------------------------------------------
+    # Optional browser preview
+    # ---------------------------------------------------------
+
+    parser.add_argument(
+        "--web-preview-path",
+        type=Path,
+        default=None,
+        help=(
+            "Publish the actual rendered projector "
+            "frame as an atomic JPEG file."
+        ),
+    )
+
+    parser.add_argument(
+        "--web-preview-fps",
+        type=float,
+        default=5.0,
+        help=(
+            "Maximum projector-preview publishing "
+            "rate in FPS (default: 5)."
+        ),
+    )
+
+    # ---------------------------------------------------------
     # Parse arguments
     # ---------------------------------------------------------
 
@@ -394,6 +485,22 @@ def parse_arguments(
             "and non-negative."
         )
 
+    if (
+        not math.isfinite(
+            arguments.web_preview_fps
+        )
+        or not (
+            0.0
+            < arguments.web_preview_fps
+            <= 30.0
+        )
+    ):
+
+        parser.error(
+            "--web-preview-fps must be "
+            "between 0 and 30."
+        )
+
     return arguments
 
 
@@ -415,6 +522,13 @@ def main(
         gh_timeout=arguments.gh_timeout,
         enable_streaming=arguments.enable_streaming,
         app_mode=arguments.app_mode,
+        web_preview_path=(
+            arguments.web_preview_path
+        ),
+
+        web_preview_fps=(
+            arguments.web_preview_fps
+        ),
     )
 
     entrypoint.run()

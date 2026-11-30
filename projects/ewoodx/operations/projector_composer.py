@@ -38,6 +38,7 @@ import time
 import threading
 
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -109,6 +110,7 @@ class EWoodXProjectorComposer:
         gh_timeout: float = 5.0,
         enable_streaming: bool = True,
         max_blanking_duration: float = 2.0,
+        on_preview_frame: Callable | None = None,
     ) -> None:
 
         # ---------------------------------------------------------
@@ -185,6 +187,20 @@ class EWoodXProjectorComposer:
 
         self.running = False
         self.paused = False
+
+        # ---------------------------------------------------------
+        # Optional rendered-frame observer
+        # ---------------------------------------------------------
+
+        # Receives frames already produced by ProjectorRenderer.
+        # It does not affect the projector's geometry or display.
+
+        self.on_preview_frame = on_preview_frame
+
+        # Remember the actual frame most recently sent
+        # to the native OpenCV window.
+
+        self.last_displayed_frame = None
 
         # ---------------------------------------------------------
         # Projection blanking state
@@ -996,11 +1012,23 @@ class EWoodXProjectorComposer:
 
                 if self.projection_blanked:
 
+                    # Preserve existing projection blanking.
+                    #
+                    # The same black frame is used for both
+                    # the physical projector and preview.
+
+                    frame = self.black_frame
+
                     self.renderer.show_frame(
-                        self.black_frame
+                        frame
                     )
 
+                    self.last_displayed_frame = frame
+
                 elif not self.paused:
+
+                    # Existing projector rendering remains
+                    # the only source of final projected pixels.
 
                     frame = (
                         self.renderer.render_snapshot(
@@ -1011,6 +1039,40 @@ class EWoodXProjectorComposer:
                     self.renderer.show_frame(
                         frame
                     )
+
+                    self.last_displayed_frame = frame
+
+                # ---------------------------------------------
+                # Optional external preview
+                # ---------------------------------------------
+
+                # When paused, use the last displayed frame.
+                # This preserves the visual state of the
+                # physical OpenCV projector window.
+                #
+                # Preview publishing remains independent of
+                # sensing, geometry, streaming, and calibration.
+
+                if (
+                    self.on_preview_frame is not None
+                    and self.last_displayed_frame is not None
+                ):
+
+                    try:
+
+                        self.on_preview_frame(
+                            self.last_displayed_frame
+                        )
+
+                    except Exception as exc:
+
+                        # A browser-preview failure must never
+                        # interrupt physical projection.
+
+                        print(
+                            "[Projector] Preview publisher error:",
+                            exc,
+                        )
 
                 # ---------------------------------------------
                 # Keyboard input
