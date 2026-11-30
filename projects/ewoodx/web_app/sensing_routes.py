@@ -35,7 +35,9 @@ from fastapi import (
     Request,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+import math
 
 from framework.workspace import list_workspaces
 
@@ -89,6 +91,15 @@ class SensingStartRequest(BaseModel):
 
     intrinsic_file: str | None = None
 
+# =============================================================
+# Runtime sensing command models
+# =============================================================
+
+class SensingThicknessRequest(BaseModel):
+    thickness_mm: float = Field(
+        ge=0.0,
+        le=10000.0,
+    )
 
 # =============================================================
 # Configuration validation
@@ -444,3 +455,174 @@ async def get_sensing_output(
         "status": sensing.get_status(),
         "output": sensing.get_output(limit),
     }
+
+
+# =============================================================
+# Runtime Sensing Commands
+# =============================================================
+
+async def _send_sensing_command(
+    request: Request,
+    command: str,
+    description: str,
+) -> dict:
+    """
+    Send an existing stdin command to the active
+    sensing entrypoint.
+
+    The sensing composer remains responsible for
+    command execution and state changes.
+
+    This function confirms command delivery only.
+    """
+
+    manager = request.app.state.process_manager
+
+    sensing = manager.get("sensing")
+
+    async with request.app.state.operational_lock:
+
+        if not sensing.is_running:
+
+            raise HTTPException(
+                status_code=409,
+                detail="Sensing is not running.",
+            )
+
+        if sensing.is_stopping:
+
+            raise HTTPException(
+                status_code=409,
+                detail="Sensing is stopping.",
+            )
+
+        if not sensing.is_ready:
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Sensing composer is not ready."
+                ),
+            )
+
+        sent = await asyncio.to_thread(
+            sensing.send_input,
+            command,
+        )
+
+        if not sent:
+
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Failed to send {description} "
+                    "command to sensing."
+                ),
+            )
+
+        return {
+            "accepted": True,
+            "command": description,
+            "process": sensing.get_status(),
+        }
+
+
+# =============================================================
+# Save sensing capture
+# =============================================================
+
+@router.post("/command/save")
+async def save_sensing_capture(
+    request: Request,
+) -> dict:
+    """
+    Request finalization of the current sensing capture.
+
+    The existing sensing composer handles:
+        - Capture finalization
+        - Entity creation
+        - Persistence
+        - Runtime state transitions
+
+    No entity logic is implemented here.
+    """
+
+    return await _send_sensing_command(
+        request=request,
+        command="s",
+        description="save",
+    )
+
+
+# =============================================================
+# Pause / Resume sensing
+# =============================================================
+
+@router.post("/command/pause-toggle")
+async def toggle_sensing_pause(
+    request: Request,
+) -> dict:
+    """
+    Toggle sensing pause state.
+
+    The existing terminal command 'p' determines
+    whether to pause or resume.
+
+    The HTTP response does not claim that the
+    resulting pause state has been verified.
+    """
+
+    return await _send_sensing_command(
+        request=request,
+        command="p",
+        description="pause_toggle",
+    )
+
+
+# =============================================================
+# Set sensing thickness
+# =============================================================
+
+@router.post("/command/thickness")
+async def set_sensing_thickness(
+    config: SensingThicknessRequest,
+    request: Request,
+) -> dict:
+    """
+    Set manual timber thickness using the existing
+    sensing entrypoint's interactive command format.
+
+    Existing stdin protocol:
+
+        t
+        thickness_value
+
+    The sensing composer performs final validation.
+    """
+
+    thickness = float(
+        config.thickness_mm
+    )
+
+    if not math.isfinite(thickness):
+
+        raise HTTPException(
+            status_code=400,
+            detail="Thickness must be a finite number.",
+        )
+
+    # Send both lines in one serialized stdin write.
+    # ManagedPythonProcess.send_input() adds the
+    # final newline automatically.
+
+    command = f"t\n{thickness}"
+
+    result = await _send_sensing_command(
+        request=request,
+        command=command,
+        description="set_thickness",
+    )
+
+    result["requested_thickness_mm"] = thickness
+
+    return result
