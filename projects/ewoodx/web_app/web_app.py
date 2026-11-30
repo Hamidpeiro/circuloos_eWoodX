@@ -37,6 +37,10 @@ from projects.ewoodx.web_app.process_manager import (
     WebProcessManager,
 )
 
+from projects.ewoodx.web_app.workspace_routes import (
+    router as workspace_router,
+)
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # ---------------------------------------------------------------------
@@ -128,6 +132,14 @@ def create_app(
         # Stop the independent sandbox, if enabled.
         if sandbox is not None:
             sandbox.stop()
+
+    # ---------------------------------------------------------
+    # Workspace and sensing entry discovery
+    # ---------------------------------------------------------
+
+    app.include_router(
+        workspace_router
+    )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
