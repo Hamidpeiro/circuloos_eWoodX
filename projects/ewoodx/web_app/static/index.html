@@ -868,6 +868,75 @@
 
         </div>
 
+      
+      <!-- ============================================= -->
+      <!-- Design Stream — Central Host Client           -->
+      <!-- ============================================= -->
+
+      <div class="drawer-sec" id="designStreamSection">
+
+        <span class="label-caps">
+          Design Stream
+        </span>
+
+        <p class="operational-description">
+          Connect the Design Composer to the central
+          Stream Host as a geometry-producing client.
+        </p>
+
+        <div class="field-grid">
+
+          <div class="field">
+            <label>Stream Host</label>
+            <input
+              type="text"
+              id="streamHostInput"
+              value="127.0.0.1"
+            />
+          </div>
+
+          <div class="field">
+            <label>Controller Port</label>
+            <input
+              type="number"
+              id="streamPortInput"
+              value="6203"
+              min="1"
+              max="65535"
+            />
+          </div>
+
+        </div>
+
+        <div class="row">
+
+          <button
+            type="button"
+            class="btn-primary btn-sm"
+            id="btnConnectStream"
+            data-i18n="connect"
+          >
+            Connect
+          </button>
+
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            id="btnDisconnectStream"
+            data-i18n="disconnect"
+            disabled
+          >
+            Disconnect
+          </button>
+
+        </div>
+
+        <p class="operational-description">
+          Client: ewoodx_design_projector_01
+        </p>
+
+      </div>
+
       <!-- ============================================= -->
       <!-- Physical Projector — Python Process           -->
       <!-- ============================================= -->
