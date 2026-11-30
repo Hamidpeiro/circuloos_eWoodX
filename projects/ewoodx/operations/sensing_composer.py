@@ -107,6 +107,7 @@ class EWoodXSensingComposer:
         enable_preview: bool = True,
         on_entity_finalized: Callable | None = None,
         enable_synchronization: bool = cfg.ENABLE_SYNCHRONIZATION,
+        on_preview_frame: Callable | None = None,
     ) -> None:
 
         self.entity_manager = entity_manager
@@ -127,7 +128,20 @@ class EWoodXSensingComposer:
             )
 
         self.enable_preview = bool(enable_preview)
-        self.on_entity_finalized = on_entity_finalized
+
+        self.on_entity_finalized = (
+            on_entity_finalized
+        )
+
+        # Optional consumer of the already-processed
+        # OpenCV preview frame.
+        #
+        # Does not affect camera acquisition,
+        # segmentation, or measurement.
+
+        self.on_preview_frame = (
+            on_preview_frame
+        )
 
         self.enable_synchronization = bool(
             enable_synchronization
@@ -2167,6 +2181,35 @@ class EWoodXSensingComposer:
                     # -------------------------------------------------
                     # Preview
                     # -------------------------------------------------
+
+                    # Optional external preview consumer.
+                    #
+                    # Uses the SAME annotated frame produced
+                    # by process_frame().
+                    #
+                    # No additional camera capture or
+                    # segmentation is performed.
+
+                    if self.on_preview_frame is not None:
+
+                        try:
+
+                            self.on_preview_frame(
+                                result["preview"]
+                            )
+
+                        except Exception as exc:
+
+                            # A preview transport error must not
+                            # interrupt the sensing operation.
+
+                            print(
+                                "[eWoodX] Preview publisher error:",
+                                exc,
+                            )
+
+                    # Existing native OpenCV viewer.
+                    # Original behavior is preserved.
 
                     if self.enable_preview:
 

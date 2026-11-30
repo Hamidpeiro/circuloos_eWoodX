@@ -60,6 +60,10 @@ from projects.ewoodx.operations.sensing_composer import (
     EWoodXSensingComposer,
 )
 
+from projects.ewoodx.operations.streaming.preview_frame_publisher import (
+    PreviewFramePublisher,
+)
+
 # =============================================================
 # SENSING RUNTIME CONFIGURATION
 # =============================================================
@@ -91,7 +95,9 @@ class EWoodXSensingEntrypointStream:
         enable_preview: bool = ENABLE_PREVIEW,
         intrinsic_file: Path | None = None,
         enable_synchronization: bool = ENABLE_SYNCHRONIZATION,
-    ) -> None:
+        web_preview_path: Path | None = None,
+        web_preview_fps: float = 5.0,
+        ) -> None:
 
         if (
             workspace is not None
@@ -151,6 +157,28 @@ class EWoodXSensingEntrypointStream:
             if intrinsic_file is not None
             else None
         )
+
+        # Optional browser-preview transport.
+        #
+        # Disabled by default so existing standalone
+        # sensing behavior remains unchanged.
+
+        self.web_preview_path = (
+            Path(web_preview_path).resolve()
+            if web_preview_path is not None
+            else None
+        )
+
+        self.web_preview_fps = float(
+            web_preview_fps
+        )
+
+        if not (
+            0.0 < self.web_preview_fps <= 30.0
+        ):
+            raise ValueError(
+                "web_preview_fps must be between 0 and 30."
+            )
 
     # -------------------------------------------------------------
     # Workspace
@@ -822,28 +850,71 @@ class EWoodXSensingEntrypointStream:
         )
 
         # ---------------------------------------------------------
-        # Unified sensing composer (NEW)
+        # Optional browser-preview publisher
         # ---------------------------------------------------------
 
-        composer = EWoodXSensingComposer(
-            entity_manager=entity_manager,
-            equipment=equipment,
-            segmentation_mode=segmentation_mode,
-            intrinsic_file=self.intrinsic_file,
-            enable_handdraw=self.enable_handdraw,
-            enable_streaming=self.enable_streaming,
-            enable_preview=self.enable_preview,
+        preview_publisher = None
 
-            enable_synchronization=(
-                self.enable_synchronization
-            ),
+        if self.web_preview_path is not None:
 
-            # Optional CIRCULOOS publication will be
-            # connected here later, after local testing.
-            on_entity_finalized=None,
-        )
+            preview_publisher = PreviewFramePublisher(
+                output_path=self.web_preview_path,
+                max_fps=self.web_preview_fps,
+            )
 
-        composer.run()
+            print(
+                "[eWoodX] Web preview enabled:"
+            )
+
+            print(
+                f"  Output: "
+                f"{preview_publisher.output_path}"
+            )
+
+            print(
+                f"  Maximum FPS: "
+                f"{self.web_preview_fps}"
+            )
+
+        # ---------------------------------------------------------
+        # Unified sensing composer
+        # ---------------------------------------------------------
+
+        try:
+
+            composer = EWoodXSensingComposer(
+                entity_manager=entity_manager,
+                equipment=equipment,
+                segmentation_mode=segmentation_mode,
+                intrinsic_file=self.intrinsic_file,
+                enable_handdraw=self.enable_handdraw,
+                enable_streaming=self.enable_streaming,
+                enable_preview=self.enable_preview,
+
+                enable_synchronization=(
+                    self.enable_synchronization
+                ),
+
+                on_entity_finalized=None,
+
+                on_preview_frame=(
+                    preview_publisher.publish
+                    if preview_publisher is not None
+                    else None
+                ),
+            )
+
+            composer.run()
+
+        finally:
+
+            if preview_publisher is not None:
+
+                preview_publisher.close()
+
+                print(
+                    "[eWoodX] Web preview publisher closed."
+                )
         
 # =============================================================
 # COMMAND LINE INTERFACE
@@ -993,6 +1064,31 @@ def parse_arguments(
         action="store_false",
     )
 
+    # ---------------------------------------------------------
+    # Optional browser preview
+    # ---------------------------------------------------------
+
+    parser.add_argument(
+        "--web-preview-path",
+        type=Path,
+        default=None,
+        help=(
+            "Publish annotated sensing preview "
+            "frames as an atomic JPEG file. "
+            "Disabled by default."
+        ),
+    )
+
+    parser.add_argument(
+        "--web-preview-fps",
+        type=float,
+        default=5.0,
+        help=(
+            "Maximum browser-preview publishing "
+            "rate in FPS (default: 5)."
+        ),
+    )
+
     parser.set_defaults(
         enable_handdraw=ENABLE_HANDDRAW,
         enable_streaming=ENABLE_STREAMING,
@@ -1081,6 +1177,15 @@ def parse_arguments(
                 f"{args.intrinsic_file}"
             )
 
+    if not (
+        0.0 < args.web_preview_fps <= 30.0
+    ):
+
+        parser.error(
+            "--web-preview-fps must be "
+            "between 0 and 30."
+        )
+
     return args
 
 
@@ -1106,6 +1211,14 @@ def main(
 
         enable_synchronization=(
             args.enable_synchronization
+        ),
+
+        web_preview_path=(
+            args.web_preview_path
+        ),
+
+        web_preview_fps=(
+            args.web_preview_fps
         ),
     )
 
