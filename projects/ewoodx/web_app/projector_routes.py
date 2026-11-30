@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
+import tempfile
+import time
 
 from pathlib import Path
 
@@ -30,6 +33,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
 )
 
 from pydantic import (
@@ -43,6 +47,89 @@ router = APIRouter(
     tags=["Physical Projector"],
 )
 
+# =============================================================
+# Physical Projector Browser Preview
+# =============================================================
+
+WEB_PREVIEW_FPS = 5.0
+
+WEB_PREVIEW_MAX_AGE_SECONDS = 3.0
+
+
+def get_projector_preview_path() -> Path:
+    """
+    Return the projector preview path belonging to
+    this web-server process.
+
+    The existing projector entrypoint receives this
+    path through --web-preview-path.
+
+    Separate from the sensing preview file.
+    """
+
+    return (
+        Path(tempfile.gettempdir())
+        / f"ewoodx_projector_preview_{os.getpid()}.jpg"
+    )
+
+
+def get_projector_preview_info(
+    request: Request,
+) -> dict:
+    """
+    Inspect projector-preview availability.
+
+    The physical projector process remains
+    responsible for producing the image.
+    """
+
+    projector = (
+        request.app.state.process_manager.get(
+            "projector"
+        )
+    )
+
+    process_running = projector.is_running
+
+    preview_path = (
+        get_projector_preview_path()
+    )
+
+    available = False
+    age_seconds = None
+    size_bytes = 0
+
+    if process_running:
+
+        try:
+
+            stat = preview_path.stat()
+
+            age_seconds = max(
+                0.0,
+                time.time() - stat.st_mtime,
+            )
+
+            size_bytes = stat.st_size
+
+            available = (
+                size_bytes > 0
+                and age_seconds
+                <= WEB_PREVIEW_MAX_AGE_SECONDS
+            )
+
+        except OSError:
+
+            pass
+
+    return {
+        "enabled": True,
+        "process_running": process_running,
+        "available": available,
+        "age_seconds": age_seconds,
+        "size_bytes": size_bytes,
+        "max_fps": WEB_PREVIEW_FPS,
+    }
 
 class ProjectorStartRequest(BaseModel):
 
@@ -159,6 +246,44 @@ async def start_projector(
             config
         )
 
+        # -------------------------------------------------
+        # Browser preview transport
+        # -------------------------------------------------
+
+        preview_path = (
+            get_projector_preview_path()
+        )
+
+        # Remove a stale preview from any previous run.
+        # The running-process check has already passed.
+
+        try:
+
+            preview_path.unlink(
+                missing_ok=True
+            )
+
+        except OSError as exc:
+
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Cannot initialize projector preview: "
+                    f"{exc}"
+                ),
+            ) from exc
+
+        # Use the preview publisher already provided
+        # by projector_entrypoint_stream.py.
+
+        arguments.extend([
+            "--web-preview-path",
+            str(preview_path),
+
+            "--web-preview-fps",
+            str(WEB_PREVIEW_FPS),
+        ])
+
         # The existing projector can operate locally
         # without a Stream Host. Preserve that behavior.
         #
@@ -271,3 +396,106 @@ async def get_projector_output(
         "status": projector.get_status(),
         "output": projector.get_output(limit),
     }
+
+# =============================================================
+# Physical Projector Preview Status
+# =============================================================
+
+@router.get("/preview/status")
+async def get_projector_preview_status(
+    request: Request,
+) -> dict:
+    """
+    Return availability of the actual rendered
+    projector image.
+
+    Does not start or modify the projector.
+    """
+
+    return get_projector_preview_info(
+        request
+    )
+
+# =============================================================
+# Physical Projector Preview Frame
+# =============================================================
+
+@router.get("/preview")
+async def get_projector_preview(
+    request: Request,
+) -> Response:
+    """
+    Return the latest rendered OpenCV projector frame.
+
+    This is the image produced by ProjectorRenderer,
+    not an independently rendered browser projection.
+    """
+
+    preview_info = (
+        get_projector_preview_info(
+            request
+        )
+    )
+
+    if not preview_info["process_running"]:
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Physical projector is not running."
+            ),
+        )
+
+    if not preview_info["available"]:
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Projector preview is not available."
+            ),
+        )
+
+    preview_path = (
+        get_projector_preview_path()
+    )
+
+    try:
+
+        # Read the complete JPEG into memory.
+        #
+        # Do not retain a file handle while the
+        # projector subprocess replaces the image.
+
+        image_bytes = await asyncio.to_thread(
+            preview_path.read_bytes
+        )
+
+    except OSError:
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Projector preview is temporarily "
+                "unavailable."
+            ),
+        )
+
+    if not image_bytes:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Projector preview is empty.",
+        )
+
+    return Response(
+        content=image_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": (
+                "no-store, no-cache, "
+                "must-revalidate, max-age=0"
+            ),
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
