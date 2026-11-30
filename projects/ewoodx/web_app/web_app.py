@@ -45,6 +45,10 @@ from projects.ewoodx.web_app.sensing_routes import (
     router as sensing_router,
 )
 
+from projects.ewoodx.web_app.projector_routes import (
+    router as projector_process_router,
+)
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # ---------------------------------------------------------------------
@@ -104,6 +108,21 @@ def create_app(
         ready_marker="Sensing composer started.",
     )
 
+    # ---------------------------------------------------------
+    # Physical projector process
+    # ---------------------------------------------------------
+
+    process_manager.register(
+        process_id="projector",
+        module=(
+            "projects.ewoodx.entrypoints."
+            "projector_entrypoint_stream"
+        ),
+        shutdown_command="shutdown",
+        shutdown_timeout=10.0,
+        ready_marker="Composer started successfully.",
+    )
+
     # Shared lock for operational start/stop requests.
     # Prevent concurrent API calls from racing against
     # Host and sensing lifecycle decisions.
@@ -112,6 +131,8 @@ def create_app(
     # The active sensing process owns this configuration.
     # It is not a replacement for the sensing composer.
     app.state.sensing_streaming = False
+
+    app.state.projector_streaming = False
 
     app.state.process_manager = process_manager
 
@@ -171,6 +192,10 @@ def create_app(
     
     app.include_router(
         sensing_router
+    )
+
+    app.include_router(
+        projector_process_router
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -323,6 +348,25 @@ def create_app(
                 process_manager.stop,
                 "stream_host",
             )
+
+            # Do not stop the central Stream Host while a
+            # managed projector depends on streaming.
+
+            projector = process_manager.get(
+                "projector"
+            )
+
+            if (
+                projector.is_running
+                and app.state.projector_streaming
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Stop the streaming projector "
+                        "before stopping the Stream Host."
+                    ),
+                )
 
             if not stopped:
                 raise HTTPException(

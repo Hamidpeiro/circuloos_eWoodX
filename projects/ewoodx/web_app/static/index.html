@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <!-- TOP SWISS HAIRLINE BAR -->
@@ -792,30 +792,253 @@
           </div>
         </div>
 
-        <!-- Projector & eWoodX Stream -->
-        <div class="drawer-sec">
-          <span class="label-caps" data-i18n="sec_projector">Proyector y eWoodX Stream</span>
-          <button class="btn-secondary btn-sm btn-block" id="btnOpenProjectorWindow" data-i18n="open_projector">Abrir ventana proyector</button>
-          <label class="check-line"><span data-i18n="show_board">Contorno de tabla</span><input type="checkbox" id="chkShowBoard" checked /></label>
+        <!-- ============================================= -->
+        <!-- Design Preview — Browser Rendering            -->
+        <!-- ============================================= -->
+
+        <div class="drawer-sec" id="designPreviewSection">
+
+          <span class="label-caps">
+            Design Preview
+          </span>
+
+          <button
+            class="btn-secondary btn-sm btn-block"
+            id="btnOpenProjectorWindow"
+          >
+            Open Design Preview Window
+          </button>
+
+          <label class="check-line">
+            <span data-i18n="show_board">
+              Show Board Contour
+            </span>
+            <input
+              type="checkbox"
+              id="chkShowBoard"
+              checked
+            />
+          </label>
+
           <div class="row">
-            <button class="btn-ghost btn-sm" id="btnProjMirrorX">Mirror H</button>
-            <button class="btn-ghost btn-sm" id="btnProjMirrorY">Mirror V</button>
+            <button
+              class="btn-ghost btn-sm"
+              id="btnProjMirrorX"
+            >
+              Mirror H
+            </button>
+
+            <button
+              class="btn-ghost btn-sm"
+              id="btnProjMirrorY"
+            >
+              Mirror V
+            </button>
           </div>
+
           <div class="field-grid">
-            <div class="field"><label>Offset X (mm)</label><input type="number" id="fineOffX" value="0" step="0.5" /></div>
-            <div class="field"><label>Offset Y (mm)</label><input type="number" id="fineOffY" value="0" step="0.5" /></div>
+            <div class="field">
+              <label>Offset X (mm)</label>
+              <input
+                type="number"
+                id="fineOffX"
+                value="0"
+                step="0.5"
+              />
+            </div>
+
+            <div class="field">
+              <label>Offset Y (mm)</label>
+              <input
+                type="number"
+                id="fineOffY"
+                value="0"
+                step="0.5"
+              />
+            </div>
           </div>
-          <div class="field-grid">
-            <div class="field"><label>Host</label><input type="text" id="streamHostInput" value="127.0.0.1" /></div>
-            <div class="field"><label>Port</label><input type="number" id="streamPortInput" value="6203" /></div>
-          </div>
-          <div class="row">
-            <button class="btn-primary btn-sm" id="btnConnectStream" data-i18n="connect">Conectar</button>
-            <button class="btn-ghost btn-sm" id="btnDisconnectStream" disabled data-i18n="disconnect">Desconectar</button>
-          </div>
-          <button class="btn-ghost btn-sm btn-block" id="btnExportProjectorJson" data-i18n="export_json">Descargar JSON eWoodX</button>
+
+          <button
+            class="btn-ghost btn-sm btn-block"
+            id="btnExportProjectorJson"
+            data-i18n="export_json"
+          >
+            Export eWoodX JSON
+          </button>
+
         </div>
 
+      <!-- ============================================= -->
+      <!-- Physical Projector — Python Process           -->
+      <!-- ============================================= -->
+
+      <div class="drawer-sec" id="physicalProjectorSection">
+
+        <span class="label-caps">
+          Physical Projector
+        </span>
+
+        <div class="host-status-panel">
+
+          <div class="host-status-row">
+
+            <div class="host-status-left">
+
+              <span
+                class="host-status-dot stopped"
+                id="projectorStatusDot"
+              ></span>
+
+              <span
+                class="host-status-text"
+                id="projectorStatusText"
+              >
+                Stopped
+              </span>
+
+            </div>
+
+            <span
+              class="host-pid mono"
+              id="projectorPid"
+            >
+              PID: —
+            </span>
+
+          </div>
+
+          <label class="check-line">
+            <span>Enable Streaming</span>
+            <input
+              type="checkbox"
+              id="projectorStreaming"
+              checked
+            />
+          </label>
+
+          <label class="check-line">
+            <span>Fullscreen Projection</span>
+            <input
+              type="checkbox"
+              id="projectorFullscreen"
+            />
+          </label>
+
+          <div class="field">
+            <label>
+              Homography Calibration (optional override)
+            </label>
+
+            <input
+              type="text"
+              id="projectorHomography"
+              placeholder="Default calibration or Windows file path"
+            />
+          </div>
+
+          <div class="field-grid">
+
+            <div class="field">
+              <label>Frame Delay (ms)</label>
+
+              <input
+                type="number"
+                id="projectorFrameDelay"
+                value="16"
+                min="1"
+                max="1000"
+                step="1"
+              />
+            </div>
+
+            <div class="field">
+              <label>File Poll Interval (s)</label>
+
+              <input
+                type="number"
+                id="projectorFilePoll"
+                value="0.5"
+                min="0.01"
+                max="60"
+                step="0.1"
+              />
+            </div>
+
+          </div>
+
+          <div class="field">
+            <label>
+              GH / Design Geometry Timeout (s)
+            </label>
+
+            <input
+              type="number"
+              id="projectorGhTimeout"
+              value="0"
+              min="0"
+              max="3600"
+              step="0.5"
+            />
+          </div>
+
+          <p class="operational-description">
+            Timeout 0 preserves the existing projector
+            behavior without automatic geometry expiry.
+          </p>
+
+          <div class="host-controls">
+
+            <button
+              type="button"
+              class="btn-primary btn-sm"
+              id="btnStartProjector"
+              disabled
+            >
+              Start Projector
+            </button>
+
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              id="btnStopProjector"
+              disabled
+            >
+              Stop Projector
+            </button>
+
+          </div>
+
+          <div
+            class="sensing-information"
+            id="projectorMessage"
+          ></div>
+
+          <div class="host-log-header">
+
+            <span class="label-caps">
+              Projector Output
+            </span>
+
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              id="btnRefreshProjectorLog"
+            >
+              Refresh
+            </button>
+
+          </div>
+
+          <pre
+            class="host-log mono"
+            id="projectorLog"
+            aria-label="Physical projector output"
+          >No process output yet.</pre>
+
+        </div>
+
+      </div>
+  
       </div>
     </div>
   </div>
@@ -859,8 +1082,9 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=14"></script>
-  <script src="/static/sensing_viewer.js?v=14"></script>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/sensing_panel.js?v=15"></script>
+  <script src="/static/sensing_viewer.js?v=15"></script>
+  <script src="/static/projector_panel.js?v=15"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

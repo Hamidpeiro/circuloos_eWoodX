@@ -2831,11 +2831,14 @@
 
       window.eWoodXSensingViewer?.updateSystemStatus(data);
 
+      window.eWoodXProjectorPanel?.updateSystemStatus(data);
+
     } catch (error) {
       console.warn("Stream Host status unavailable:", error);
       renderHostStatus(null);
       window.eWoodXSensingPanel?.updateSystemStatus(null);
       window.eWoodXSensingViewer?.updateSystemStatus(null);
+      window.eWoodXProjectorPanel?.updateSystemStatus(null);
 
     } finally {
       hostRefreshBusy = false;
