@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 
 </head>
 <body>
@@ -291,9 +291,349 @@
         <button class="btn-ghost btn-sm" id="btnCloseDrawer" data-i18n="close">Cerrar</button>
       </div>
       <div class="drawer-body">
+<div class="drawer-sec" id="streamHostSection">
 
-        <!-- Progressive / Nesting Controls -->
-        <div class="drawer-sec">
+          <span class="label-caps" data-i18n="sec_stream_host">
+            Stream Host
+          </span>
+
+          <div class="host-status-panel">
+
+            <div class="host-status-row">
+              <div class="host-status-left">
+                <span
+                  class="host-status-dot stopped"
+                  id="hostStatusDot"
+                ></span>
+
+                <span
+                  class="host-status-text"
+                  id="hostStatusText"
+                >
+                  Stopped
+                </span>
+              </div>
+
+              <span class="host-pid mono" id="hostPid">
+                PID: —
+              </span>
+            </div>
+
+            <div class="host-controls">
+
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                id="btnStartHost"
+                disabled
+                data-i18n="host_start"
+              >
+                Start Host
+              </button>
+
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                id="btnStopHost"
+                disabled
+                data-i18n="host_stop"
+              >
+                Stop Host
+              </button>
+
+            </div>
+
+            <details class="settings-fold" id="streamHostDiagnostics">
+<summary>Diagnostics</summary>
+<div class="settings-fold-content">
+<div class="host-log-header">
+              <span class="label-caps" data-i18n="host_output">
+                Process Output
+              </span>
+
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                id="btnRefreshHostLog"
+                data-i18n="host_refresh"
+              >
+                Refresh
+              </button>
+            </div>
+
+            <pre
+              class="host-log mono"
+              id="hostLog"
+              aria-label="Stream Host process output"
+            >Waiting for status...</pre>
+</div>
+</details>
+
+          </div>
+
+        </div>
+
+<div class="drawer-sec" id="sensingSection">
+          <span class="label-caps" data-sensing-i18n="title">
+            Sensing
+          </span>
+          <div class="settings-lock-row">
+            <span class="settings-lock-hint" id="sensingConfigLockStatus">Editable configuration</span>
+            <button type="button" class="btn-ghost btn-sm settings-lock-button" id="btnLockSensingConfig" aria-pressed="false">Lock Configuration</button>
+          </div>
+
+
+          <div class="host-status-panel">
+            <div class="host-status-row">
+              <div class="host-status-left">
+                <span class="host-status-dot stopped" id="sensingStatusDot"></span>
+                <span class="host-status-text" id="sensingStatusText">
+                  Stopped
+                </span>
+              </div>
+              <span class="host-pid mono" id="sensingPid">PID: —</span>
+            </div>
+
+            <details class="settings-fold" id="sensingSetup">
+<summary>Setup</summary>
+<div class="settings-fold-content">
+<!-- Workspace -->
+            <div class="field">
+              <label data-sensing-i18n="workspace_mode">Workspace mode</label>
+              <select id="sensingWorkspaceMode">
+                <option value="last">Last workspace</option>
+                <option value="existing">Existing workspace</option>
+                <option value="new">New workspace</option>
+              </select>
+            </div>
+
+            <div class="field hidden" id="sensingExistingWorkspaceRow">
+              <label data-sensing-i18n="workspace">Workspace</label>
+              <select id="sensingWorkspaceSelect"></select>
+            </div>
+
+            <div class="field hidden" id="sensingNewWorkspaceRow">
+              <label data-sensing-i18n="new_workspace">New workspace name</label>
+              <input id="sensingNewWorkspaceName" type="text"
+                     placeholder="e.g. reclaimed_wood_01" />
+            </div>
+
+            <!-- Sensing entry -->
+            <div class="field">
+              <label data-sensing-i18n="entry_mode">Sensing entry</label>
+              <select id="sensingEntryMode">
+                <option value="latest">Latest entry</option>
+                <option value="existing">Existing entry</option>
+                <option value="new">New entry</option>
+              </select>
+            </div>
+
+            <div class="field hidden" id="sensingExistingEntryRow">
+              <label data-sensing-i18n="entry">Entry</label>
+              <select id="sensingEntrySelect"></select>
+            </div>
+
+            <div class="row">
+              <button type="button" class="btn-ghost btn-sm"
+                      id="btnRefreshSensingWorkspaces"
+                      data-sensing-i18n="refresh_workspaces">
+                Refresh workspaces
+              </button>
+              <span class="sensing-information" id="sensingWorkspaceInfo"></span>
+            </div>
+
+            <!-- Equipment and segmentation -->
+            <div class="field-grid">
+              <div class="field">
+                <label data-sensing-i18n="equipment">Equipment</label>
+                <select id="sensingEquipment">
+                  <option value="webcam">Webcam</option>
+                  <option value="arducam">Arducam</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label data-sensing-i18n="segmentation">Segmentation</label>
+                <select id="sensingSegmentation">
+                  <option value="multi">Multi timber</option>
+                  <option value="single">Single timber</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Runtime options -->
+            <label class="check-line">
+              <span data-sensing-i18n="streaming">Streaming</span>
+              <input type="checkbox" id="sensingStreaming" checked />
+            </label>
+
+            <label class="check-line">
+              <span data-sensing-i18n="synchronization">Capture synchronization</span>
+              <input type="checkbox" id="sensingSynchronization" />
+            </label>
+
+            <label class="check-line">
+              <span data-sensing-i18n="handdraw">Handdraw detection</span>
+              <input type="checkbox" id="sensingHanddraw" />
+            </label>
+
+            <label class="check-line">
+              <span data-sensing-i18n="preview">OpenCV preview</span>
+              <input type="checkbox" id="sensingPreview" checked />
+            </label>
+
+            <div class="field">
+              <label data-sensing-i18n="intrinsic">
+                Intrinsic calibration file (optional)
+              </label>
+              <input id="sensingIntrinsicFile" type="text"
+                     placeholder="Full Windows file path" />
+            </div>
+
+            </div>
+</details>
+<!-- Lifecycle -->
+            <div class="host-controls">
+              <button type="button" class="btn-primary btn-sm"
+                      id="btnStartSensing" disabled
+                      data-sensing-i18n="start">
+                Start Sensing
+              </button>
+
+              <button type="button" class="btn-ghost btn-sm"
+                      id="btnStopSensing" disabled
+                      data-sensing-i18n="stop">
+                Stop Sensing
+              </button>
+            </div>
+
+            <!-- Runtime commands -->
+            <div class="sensing-runtime-controls">
+              <div class="row">
+                <button type="button" class="btn-secondary btn-sm"
+                        id="btnSaveSensing" disabled
+                        data-sensing-i18n="save">
+                  Save
+                </button>
+
+                <button type="button" class="btn-ghost btn-sm"
+                        id="btnPauseSensing" disabled
+                        data-sensing-i18n="pause">
+                  Pause / Resume
+                </button>
+              </div>
+
+              <div class="row">
+                <input type="number" id="sensingThickness"
+                       value="22" min="0" max="10000" step="0.5"
+                       aria-label="Thickness in millimeters" />
+
+                <button type="button" class="btn-ghost btn-sm"
+                        id="btnSetSensingThickness" disabled
+                        data-sensing-i18n="set_thickness">
+                  Set Thickness
+                </button>
+              </div>
+            </div>
+
+            <div class="sensing-information" id="sensingMessage"></div>
+
+            <details class="settings-fold" id="sensingDiagnostics">
+<summary>Diagnostics</summary>
+<div class="settings-fold-content">
+<!-- Process output -->
+            <div class="host-log-header">
+              <span class="label-caps" data-sensing-i18n="output">
+                Sensing Output
+              </span>
+
+              <button type="button" class="btn-ghost btn-sm"
+                      id="btnRefreshSensingLog"
+                      data-sensing-i18n="refresh">
+                Refresh
+              </button>
+            </div>
+
+            <pre class="host-log mono" id="sensingLog"
+                 aria-label="Sensing process output">No process output yet.</pre></div>
+</details>
+
+          </div>
+        </div>
+
+<div class="drawer-sec" id="designStreamSection">
+
+        <span class="label-caps">
+          Design Stream Connection
+        </span>
+
+        <details class="settings-fold" id="designStreamSetup">
+<summary>Connection Setup</summary>
+<div class="settings-fold-content">
+<p class="operational-description">
+          Connect the Design Composer to the central
+          Stream Host as a geometry-producing client.
+        </p>
+
+        <div class="field-grid">
+
+          <div class="field">
+            <label>Stream Host</label>
+            <input
+              type="text"
+              id="streamHostInput"
+              value="127.0.0.1"
+            />
+          </div>
+
+          <div class="field">
+            <label>Controller Port</label>
+            <input
+              type="number"
+              id="streamPortInput"
+              value="6203"
+              min="1"
+              max="65535"
+            />
+          </div>
+
+        </div>
+
+        </div>
+</details>
+<div class="row">
+
+          <button
+            type="button"
+            class="btn-primary btn-sm"
+            id="btnConnectStream"
+            data-i18n="connect"
+          >
+            Connect
+          </button>
+
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            id="btnDisconnectStream"
+            data-i18n="disconnect"
+            disabled
+          >
+            Disconnect
+          </button>
+
+        </div>
+
+        <p class="operational-description">
+          Client: ewoodx_design_projector_01
+        </p>
+
+      </div>
+
+<div class="drawer-sec" id="designOperationsSection">
+  <span class="label-caps">Design Operations</span>
+  <div class="settings-operations">
+<div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_mode">Modo de proyección</span>
 <details class="settings-fold" id="projectionModeSetup">
 <summary>Setup</summary>
@@ -316,8 +656,7 @@
 </details>
 </div>
 
-        <!-- Board / JSON Input -->
-        <div class="drawer-sec">
+<div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_board">Tabla (JSON)</span>
 <details class="settings-fold" id="boardSetup">
 <summary>Setup</summary>
@@ -350,8 +689,7 @@
 </details>
 </div>
 
-        <!-- Drawing / DXF Units / PDF / Raster -->
-        <div class="drawer-sec">
+<div class="drawer-sec">
           <span class="label-caps" data-i18n="sec_drawing">Dibujo</span>
 <details class="settings-fold" id="drawingSetup">
 <summary>Setup</summary>
@@ -550,284 +888,7 @@
 </details>
 </div>
 
-
-        <!-- ============================================= -->
-        <!-- eWoodX Stream Host — Python Process Controls -->
-        <!-- ============================================= -->
-        <div class="drawer-sec" id="streamHostSection">
-
-          <span class="label-caps" data-i18n="sec_stream_host">
-            Stream Host
-          </span>
-
-          <div class="host-status-panel">
-
-            <div class="host-status-row">
-              <div class="host-status-left">
-                <span
-                  class="host-status-dot stopped"
-                  id="hostStatusDot"
-                ></span>
-
-                <span
-                  class="host-status-text"
-                  id="hostStatusText"
-                >
-                  Stopped
-                </span>
-              </div>
-
-              <span class="host-pid mono" id="hostPid">
-                PID: —
-              </span>
-            </div>
-
-            <div class="host-controls">
-
-              <button
-                type="button"
-                class="btn-primary btn-sm"
-                id="btnStartHost"
-                disabled
-                data-i18n="host_start"
-              >
-                Start Host
-              </button>
-
-              <button
-                type="button"
-                class="btn-ghost btn-sm"
-                id="btnStopHost"
-                disabled
-                data-i18n="host_stop"
-              >
-                Stop Host
-              </button>
-
-            </div>
-
-            <details class="settings-fold" id="streamHostDiagnostics">
-<summary>Diagnostics</summary>
-<div class="settings-fold-content">
-<div class="host-log-header">
-              <span class="label-caps" data-i18n="host_output">
-                Process Output
-              </span>
-
-              <button
-                type="button"
-                class="btn-ghost btn-sm"
-                id="btnRefreshHostLog"
-                data-i18n="host_refresh"
-              >
-                Refresh
-              </button>
-            </div>
-
-            <pre
-              class="host-log mono"
-              id="hostLog"
-              aria-label="Stream Host process output"
-            >Waiting for status...</pre>
-</div>
-</details>
-
-          </div>
-
-        </div>
-
-
-        <!-- ============================================= -->
-        <!-- eWoodX Sensing — Python Process Controls      -->
-        <!-- ============================================= -->
-        <div class="drawer-sec" id="sensingSection">
-          <span class="label-caps" data-sensing-i18n="title">
-            Sensing
-          </span>
-
-          <div class="host-status-panel">
-            <div class="host-status-row">
-              <div class="host-status-left">
-                <span class="host-status-dot stopped" id="sensingStatusDot"></span>
-                <span class="host-status-text" id="sensingStatusText">
-                  Stopped
-                </span>
-              </div>
-              <span class="host-pid mono" id="sensingPid">PID: —</span>
-            </div>
-
-            <details class="settings-fold" id="sensingSetup">
-<summary>Setup</summary>
-<div class="settings-fold-content">
-<!-- Workspace -->
-            <div class="field">
-              <label data-sensing-i18n="workspace_mode">Workspace mode</label>
-              <select id="sensingWorkspaceMode">
-                <option value="last">Last workspace</option>
-                <option value="existing">Existing workspace</option>
-                <option value="new">New workspace</option>
-              </select>
-            </div>
-
-            <div class="field hidden" id="sensingExistingWorkspaceRow">
-              <label data-sensing-i18n="workspace">Workspace</label>
-              <select id="sensingWorkspaceSelect"></select>
-            </div>
-
-            <div class="field hidden" id="sensingNewWorkspaceRow">
-              <label data-sensing-i18n="new_workspace">New workspace name</label>
-              <input id="sensingNewWorkspaceName" type="text"
-                     placeholder="e.g. reclaimed_wood_01" />
-            </div>
-
-            <!-- Sensing entry -->
-            <div class="field">
-              <label data-sensing-i18n="entry_mode">Sensing entry</label>
-              <select id="sensingEntryMode">
-                <option value="latest">Latest entry</option>
-                <option value="existing">Existing entry</option>
-                <option value="new">New entry</option>
-              </select>
-            </div>
-
-            <div class="field hidden" id="sensingExistingEntryRow">
-              <label data-sensing-i18n="entry">Entry</label>
-              <select id="sensingEntrySelect"></select>
-            </div>
-
-            <div class="row">
-              <button type="button" class="btn-ghost btn-sm"
-                      id="btnRefreshSensingWorkspaces"
-                      data-sensing-i18n="refresh_workspaces">
-                Refresh workspaces
-              </button>
-              <span class="sensing-information" id="sensingWorkspaceInfo"></span>
-            </div>
-
-            <!-- Equipment and segmentation -->
-            <div class="field-grid">
-              <div class="field">
-                <label data-sensing-i18n="equipment">Equipment</label>
-                <select id="sensingEquipment">
-                  <option value="webcam">Webcam</option>
-                  <option value="arducam">Arducam</option>
-                </select>
-              </div>
-
-              <div class="field">
-                <label data-sensing-i18n="segmentation">Segmentation</label>
-                <select id="sensingSegmentation">
-                  <option value="multi">Multi timber</option>
-                  <option value="single">Single timber</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Runtime options -->
-            <label class="check-line">
-              <span data-sensing-i18n="streaming">Streaming</span>
-              <input type="checkbox" id="sensingStreaming" checked />
-            </label>
-
-            <label class="check-line">
-              <span data-sensing-i18n="synchronization">Capture synchronization</span>
-              <input type="checkbox" id="sensingSynchronization" />
-            </label>
-
-            <label class="check-line">
-              <span data-sensing-i18n="handdraw">Handdraw detection</span>
-              <input type="checkbox" id="sensingHanddraw" />
-            </label>
-
-            <label class="check-line">
-              <span data-sensing-i18n="preview">OpenCV preview</span>
-              <input type="checkbox" id="sensingPreview" checked />
-            </label>
-
-            <div class="field">
-              <label data-sensing-i18n="intrinsic">
-                Intrinsic calibration file (optional)
-              </label>
-              <input id="sensingIntrinsicFile" type="text"
-                     placeholder="Full Windows file path" />
-            </div>
-
-            </div>
-</details>
-<!-- Lifecycle -->
-            <div class="host-controls">
-              <button type="button" class="btn-primary btn-sm"
-                      id="btnStartSensing" disabled
-                      data-sensing-i18n="start">
-                Start Sensing
-              </button>
-
-              <button type="button" class="btn-ghost btn-sm"
-                      id="btnStopSensing" disabled
-                      data-sensing-i18n="stop">
-                Stop Sensing
-              </button>
-            </div>
-
-            <!-- Runtime commands -->
-            <div class="sensing-runtime-controls">
-              <div class="row">
-                <button type="button" class="btn-secondary btn-sm"
-                        id="btnSaveSensing" disabled
-                        data-sensing-i18n="save">
-                  Save
-                </button>
-
-                <button type="button" class="btn-ghost btn-sm"
-                        id="btnPauseSensing" disabled
-                        data-sensing-i18n="pause">
-                  Pause / Resume
-                </button>
-              </div>
-
-              <div class="row">
-                <input type="number" id="sensingThickness"
-                       value="22" min="0" max="10000" step="0.5"
-                       aria-label="Thickness in millimeters" />
-
-                <button type="button" class="btn-ghost btn-sm"
-                        id="btnSetSensingThickness" disabled
-                        data-sensing-i18n="set_thickness">
-                  Set Thickness
-                </button>
-              </div>
-            </div>
-
-            <div class="sensing-information" id="sensingMessage"></div>
-
-            <details class="settings-fold" id="sensingDiagnostics">
-<summary>Diagnostics</summary>
-<div class="settings-fold-content">
-<!-- Process output -->
-            <div class="host-log-header">
-              <span class="label-caps" data-sensing-i18n="output">
-                Sensing Output
-              </span>
-
-              <button type="button" class="btn-ghost btn-sm"
-                      id="btnRefreshSensingLog"
-                      data-sensing-i18n="refresh">
-                Refresh
-              </button>
-            </div>
-
-            <pre class="host-log mono" id="sensingLog"
-                 aria-label="Sensing process output">No process output yet.</pre></div>
-</details>
-
-          </div>
-        </div>
-
-        <!-- ============================================= -->
-        <!-- Design Preview — Browser Rendering            -->
-        <!-- ============================================= -->
-
-        <div class="drawer-sec" id="designPreviewSection">
+<div class="drawer-sec" id="designPreviewSection">
 
           <span class="label-caps">
             Design Preview
@@ -896,90 +957,19 @@
         </div>
 </details>
 </div>
+  </div>
+</div>
 
-      
-      <!-- ============================================= -->
-      <!-- Design Stream — Central Host Client           -->
-      <!-- ============================================= -->
-
-      <div class="drawer-sec" id="designStreamSection">
-
-        <span class="label-caps">
-          Design Stream
-        </span>
-
-        <details class="settings-fold" id="designStreamSetup">
-<summary>Connection Setup</summary>
-<div class="settings-fold-content">
-<p class="operational-description">
-          Connect the Design Composer to the central
-          Stream Host as a geometry-producing client.
-        </p>
-
-        <div class="field-grid">
-
-          <div class="field">
-            <label>Stream Host</label>
-            <input
-              type="text"
-              id="streamHostInput"
-              value="127.0.0.1"
-            />
-          </div>
-
-          <div class="field">
-            <label>Controller Port</label>
-            <input
-              type="number"
-              id="streamPortInput"
-              value="6203"
-              min="1"
-              max="65535"
-            />
-          </div>
-
-        </div>
-
-        </div>
-</details>
-<div class="row">
-
-          <button
-            type="button"
-            class="btn-primary btn-sm"
-            id="btnConnectStream"
-            data-i18n="connect"
-          >
-            Connect
-          </button>
-
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            id="btnDisconnectStream"
-            data-i18n="disconnect"
-            disabled
-          >
-            Disconnect
-          </button>
-
-        </div>
-
-        <p class="operational-description">
-          Client: ewoodx_design_projector_01
-        </p>
-
-      </div>
-
-      <!-- ============================================= -->
-      <!-- Physical Projector — Python Process           -->
-      <!-- ============================================= -->
-
-      <div class="drawer-sec" id="physicalProjectorSection">
+<div class="drawer-sec" id="physicalProjectorSection">
 
         <span class="label-caps">
           Physical Projector
         </span>
+         <div class="settings-lock-row">
+           <span class="settings-lock-hint" id="projectorConfigLockStatus">Editable configuration</span>
+           <button type="button" class="btn-ghost btn-sm settings-lock-button" id="btnLockProjectorConfig" aria-pressed="false">Lock Configuration</button>
+         </div>
+
 
         <button
           type="button"
@@ -1159,8 +1149,7 @@
         </div>
 
       </div>
-  
-      </div>
+</div>
     </div>
   </div>
 
@@ -1203,9 +1192,9 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=15"></script>
+  <script src="/static/sensing_panel.js?v=16"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
-  <script src="/static/projector_panel.js?v=15"></script>
+  <script src="/static/projector_panel.js?v=16"></script>
   <script src="/static/app.js?v=15"></script>
 </body>
 </html>

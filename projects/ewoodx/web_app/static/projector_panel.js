@@ -27,6 +27,41 @@
   let actionBusy = false;
   let outputBusy = false;
 
+  const CONFIG_STORAGE_KEY = "ewoodx.projector.startup_config.v1";
+  let configLocked = false;
+
+  function restoreConfiguration() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CONFIG_STORAGE_KEY) || "null");
+      if (!saved || saved.version !== 1 || !saved.config) return;
+      const c = saved.config;
+      $("projectorStreaming").checked = !!c.enable_streaming;
+      $("projectorFullscreen").checked = !!c.fullscreen;
+      $("projectorHomography").value = c.homography_file || "";
+      $("projectorFrameDelay").value = String(c.frame_delay_ms ?? 16);
+      $("projectorFilePoll").value = String(c.file_poll_interval ?? 0.5);
+      $("projectorGhTimeout").value = String(c.gh_timeout ?? 0);
+      configLocked = !!saved.locked;
+    } catch (_) {
+      // Storage unavailable or older data: use defaults.
+    }
+  }
+
+  function renderConfigurationLock() {
+    $("btnLockProjectorConfig").textContent = configLocked
+      ? "Unlock Configuration" : "Lock Configuration";
+    $("btnLockProjectorConfig").setAttribute("aria-pressed", String(configLocked));
+    $("projectorConfigLockStatus").textContent = configLocked
+      ? "Saved configuration · locked" : "Editable configuration";
+    $("btnLockProjectorConfig").disabled = actionBusy || projectorState !== "Stopped";
+  }
+
+  function storeConfiguration(locked, config) {
+    localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify({
+      version: 1, locked, config,
+    }));
+  }
+
   function message(text, error = false) {
     const el = $("projectorMessage");
     el.textContent = text;
@@ -178,8 +213,9 @@
 
     configIds.forEach((id) => {
       $(id).disabled =
-        actionBusy || !stopped;
+        actionBusy || !stopped || configLocked;
     });
+    renderConfigurationLock();
   }
 
   function updateSystemStatus(data) {
@@ -301,6 +337,19 @@
     }
   }
 
+  $("btnLockProjectorConfig").addEventListener("click", () => {
+    if (actionBusy || projectorState !== "Stopped") return;
+    try {
+      const config = getConfiguration();
+      storeConfiguration(!configLocked, config);
+      configLocked = !configLocked;
+      message(configLocked ? "Projector setup saved and locked." : "Projector setup unlocked.");
+      renderStatus({ state: projectorState });
+    } catch (error) {
+      message(error.message, true);
+    }
+  });
+
   $("btnStartProjector").addEventListener(
     "click",
     () => {
@@ -333,6 +382,7 @@
     updateSystemStatus,
   };
 
+  restoreConfiguration();
   renderStatus({
     state: "Unavailable",
   });

@@ -1579,3 +1579,38 @@ body.projector-body {
     .settings-fold[open] > summary { border-bottom:1px solid var(--border); color:var(--ink); }
     .settings-fold-content { display:flex; flex-direction:column; gap:12px; min-width:0; padding:12px; }
     .settings-fold-content .field, .settings-fold-content .field-grid { min-width:0; }
+/* ============================================================
+   Settings v2: ordered operations, persistent configuration locks
+   ============================================================ */
+.settings-operations {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-operations > .drawer-sec {
+  padding: 10px 0;
+  margin-left: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-operations > .drawer-sec:last-child {
+  border-bottom: 0;
+}
+.settings-lock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-lock-hint {
+  color: var(--neutral);
+  font-size: .72rem;
+}
+.settings-lock-button[aria-pressed="true"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.settings-lock-button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}

@@ -113,6 +113,83 @@
     "sensingIntrinsicFile",
   ];
 
+  // Browser-local startup preferences. Python remains responsible for
+  // validating and launching sensing with these options.
+  const CONFIG_STORAGE_KEY = "ewoodx.sensing.startup_config.v1";
+  let configLocked = false;
+
+  function readStoredConfiguration() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(CONFIG_STORAGE_KEY) || "null");
+      return stored && stored.version === 1 && stored.config ? stored : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function storeConfiguration(locked, config) {
+    localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify({
+      version: 1, locked, config,
+    }));
+  }
+
+  function renderConfigurationLock() {
+    $("btnLockSensingConfig").textContent = configLocked
+      ? "Unlock Configuration" : "Lock Configuration";
+    $("btnLockSensingConfig").setAttribute("aria-pressed", String(configLocked));
+    $("sensingConfigLockStatus").textContent = configLocked
+      ? "Saved configuration · locked" : "Editable configuration";
+    $("btnLockSensingConfig").disabled = sensingIsActive() || actionBusy || loadingEntries;
+  }
+
+  function applyConfigurationFields(config) {
+    $("sensingWorkspaceMode").value = config.workspace_mode || "last";
+    $("sensingNewWorkspaceName").value = config.workspace_name || "";
+    $("sensingEntryMode").value = config.entry_mode || "latest";
+    $("sensingEquipment").value = config.equipment || "webcam";
+    $("sensingSegmentation").value = config.segmentation_mode || "multi";
+    $("sensingStreaming").checked = !!config.enable_streaming;
+    $("sensingSynchronization").checked = !!config.enable_synchronization;
+    $("sensingHanddraw").checked = !!config.enable_handdraw;
+    $("sensingPreview").checked = !!config.enable_preview;
+    $("sensingIntrinsicFile").value = config.intrinsic_file || "";
+  }
+
+  async function initializeConfiguration() {
+    const stored = readStoredConfiguration();
+    if (stored) {
+      configLocked = !!stored.locked;
+      applyConfigurationFields(stored.config);
+    }
+    await refreshWorkspaces();
+    if (stored) {
+      const config = stored.config;
+      if (config.workspace_mode === "existing" && config.workspace_name) {
+        const select = $("sensingWorkspaceSelect");
+        if ([...select.options].some(option => option.value === config.workspace_name)) {
+          select.value = config.workspace_name;
+          await refreshEntries();
+        } else {
+          // Do not silently start sensing in the wrong workspace.
+          configLocked = false;
+          message("Saved workspace is unavailable. Select a workspace and lock again.", true);
+        }
+      }
+      $("sensingEntryMode").value = config.entry_mode || "latest";
+      if (config.entry_mode === "existing" && config.entry_name) {
+        const select = $("sensingEntrySelect");
+        if ([...select.options].some(option => option.value === config.entry_name)) {
+          select.value = config.entry_name;
+        } else {
+          configLocked = false;
+          message("Saved sensing entry is unavailable. Select an entry and lock again.", true);
+        }
+      }
+    }
+    updateConfigurationVisibility();
+    renderConfigurationLock();
+  }
+
   function language() {
     const lang = document.documentElement.lang;
     return I18N[lang] ? lang : "en";
@@ -202,7 +279,7 @@
     }
 
     $("sensingEntryMode").disabled =
-      actionBusy || sensingIsActive() || workspaceMode === "new";
+      actionBusy || sensingIsActive() || configLocked || workspaceMode === "new";
 
     $("sensingExistingEntryRow").classList.toggle(
       "hidden", $("sensingEntryMode").value !== "existing"
@@ -213,7 +290,7 @@
       $("sensingSynchronization").checked = false;
     }
     $("sensingSynchronization").disabled =
-      !streaming || actionBusy || sensingIsActive();
+      !streaming || actionBusy || sensingIsActive() || configLocked;
 
     renderStatus();
   }
@@ -310,16 +387,17 @@
     const active = sensingIsActive();
 
     for (const id of configIds) {
-      $(id).disabled = active || actionBusy;
+      $(id).disabled = active || actionBusy || configLocked;
     }
 
     $("sensingEntryMode").disabled =
-      active || actionBusy || $("sensingWorkspaceMode").value === "new";
+      active || actionBusy || configLocked || $("sensingWorkspaceMode").value === "new";
 
     $("sensingSynchronization").disabled =
-      active || actionBusy || !$("sensingStreaming").checked;
+      active || actionBusy || configLocked || !$("sensingStreaming").checked;
 
-    $("btnRefreshSensingWorkspaces").disabled = active || actionBusy;
+    $("btnRefreshSensingWorkspaces").disabled = active || actionBusy || configLocked;
+    renderConfigurationLock();
 
     const validWorkspace =
       $("sensingWorkspaceMode").value === "new"
@@ -438,6 +516,29 @@
     }
   }
 
+  $("btnLockSensingConfig").addEventListener("click", () => {
+    if (sensingIsActive() || actionBusy || loadingEntries) return;
+    if (!configLocked) {
+      const validWorkspace = $("sensingWorkspaceMode").value === "new"
+        ? !!$("sensingNewWorkspaceName").value.trim()
+        : !!selectedWorkspaceName();
+      const validEntry = $("sensingEntryMode").value !== "existing"
+        || !!$("sensingEntrySelect").value;
+      if (!validWorkspace || !validEntry) {
+        message("Choose a valid workspace and entry before locking.", true);
+        return;
+      }
+    }
+    try {
+      storeConfiguration(!configLocked, startupConfiguration());
+      configLocked = !configLocked;
+      message(configLocked ? "Sensing setup saved and locked." : "Sensing setup unlocked.");
+      updateConfigurationVisibility();
+    } catch (error) {
+      message("Could not save sensing settings in this browser: " + error.message, true);
+    }
+  });
+
   $("sensingWorkspaceMode").addEventListener("change", refreshEntries);
   $("sensingWorkspaceSelect").addEventListener("change", refreshEntries);
   $("sensingEntryMode").addEventListener("change", updateConfigurationVisibility);
@@ -488,5 +589,5 @@
   window.eWoodXSensingPanel = { updateSystemStatus };
 
   updateLanguage();
-  refreshWorkspaces();
+  initializeConfiguration();
 })();
