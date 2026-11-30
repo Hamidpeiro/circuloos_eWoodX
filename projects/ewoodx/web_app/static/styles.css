@@ -1400,3 +1400,65 @@ body.projector-body {
   overflow-wrap: anywhere;
 }
 
+/* ============================================================
+   eWoodX Sensing Controls
+   ============================================================ */
+
+#sensingSection .host-status-panel {
+  gap: 12px;
+}
+
+#sensingSection .field,
+#sensingSection .field-grid {
+  min-width: 0;
+}
+
+#sensingSection select,
+#sensingSection input[type="text"],
+#sensingSection input[type="number"] {
+  min-width: 0;
+  width: 100%;
+}
+
+.sensing-runtime-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.sensing-runtime-controls .row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sensing-runtime-controls .row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#sensingSection button:disabled,
+#sensingSection select:disabled,
+#sensingSection input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sensing-information {
+  min-width: 0;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--neutral);
+  overflow-wrap: anywhere;
+}
+
+#sensingMessage {
+  min-height: 1.2em;
+}
+
+#sensingMessage.sensing-error {
+  color: var(--cut);
+}
+

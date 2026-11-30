@@ -2758,9 +2758,14 @@
 
       renderHostStatus(host);
 
+      // Reuse the same Python system-status response
+      // for the independent sensing panel.
+      window.eWoodXSensingPanel?.updateSystemStatus(data);
+
     } catch (error) {
       console.warn("Stream Host status unavailable:", error);
       renderHostStatus(null);
+      window.eWoodXSensingPanel?.updateSystemStatus(null);
 
     } finally {
       hostRefreshBusy = false;

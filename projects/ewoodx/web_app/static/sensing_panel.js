@@ -1,0 +1,492 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const I18N = {
+    en: {
+      title: "Sensing",
+      workspace_mode: "Workspace mode",
+      workspace: "Workspace",
+      new_workspace: "New workspace name",
+      entry_mode: "Sensing entry",
+      entry: "Entry",
+      refresh_workspaces: "Refresh workspaces",
+      equipment: "Equipment",
+      segmentation: "Segmentation",
+      streaming: "Streaming",
+      synchronization: "Capture synchronization",
+      handdraw: "Handdraw detection",
+      preview: "OpenCV preview",
+      intrinsic: "Intrinsic calibration file (optional)",
+      start: "Start Sensing",
+      stop: "Stop Sensing",
+      save: "Save",
+      pause: "Pause / Resume",
+      set_thickness: "Set Thickness",
+      output: "Sensing Output",
+      refresh: "Refresh",
+      stopped: "Stopped",
+      starting: "Starting",
+      ready: "Ready",
+      stopping: "Stopping",
+      unavailable: "Unavailable",
+    },
+    es: {
+      title: "Captura",
+      workspace_mode: "Modo de espacio de trabajo",
+      workspace: "Espacio de trabajo",
+      new_workspace: "Nombre del nuevo espacio",
+      entry_mode: "Sesión de captura",
+      entry: "Sesión",
+      refresh_workspaces: "Actualizar espacios",
+      equipment: "Equipo",
+      segmentation: "Segmentación",
+      streaming: "Transmisión",
+      synchronization: "Sincronización de captura",
+      handdraw: "Detección de dibujo manual",
+      preview: "Vista previa OpenCV",
+      intrinsic: "Archivo de calibración intrínseca (opcional)",
+      start: "Iniciar captura",
+      stop: "Detener captura",
+      save: "Guardar",
+      pause: "Pausar / Reanudar",
+      set_thickness: "Establecer grosor",
+      output: "Salida de captura",
+      refresh: "Actualizar",
+      stopped: "Detenido",
+      starting: "Iniciando",
+      ready: "Listo",
+      stopping: "Deteniendo",
+      unavailable: "No disponible",
+    },
+    nl: {
+      title: "Scannen",
+      workspace_mode: "Werkruimte-modus",
+      workspace: "Werkruimte",
+      new_workspace: "Nieuwe werkruimtenaam",
+      entry_mode: "Scansessie",
+      entry: "Sessie",
+      refresh_workspaces: "Werkruimtes vernieuwen",
+      equipment: "Apparatuur",
+      segmentation: "Segmentatie",
+      streaming: "Streaming",
+      synchronization: "Opnamesynchronisatie",
+      handdraw: "Handtekeningdetectie",
+      preview: "OpenCV-voorbeeld",
+      intrinsic: "Intrinsiek kalibratiebestand (optioneel)",
+      start: "Scannen starten",
+      stop: "Scannen stoppen",
+      save: "Opslaan",
+      pause: "Pauzeren / Hervatten",
+      set_thickness: "Dikte instellen",
+      output: "Procesuitvoer",
+      refresh: "Vernieuwen",
+      stopped: "Gestopt",
+      starting: "Starten",
+      ready: "Gereed",
+      stopping: "Stoppen",
+      unavailable: "Niet beschikbaar",
+    },
+  };
+
+  let workspaceData = { workspaces: [], last_workspace: null };
+  let entryData = { entries: [], latest_entry: null };
+  let sensingState = "Unavailable";
+  let hostReady = false;
+  let actionBusy = false;
+  let loadingEntries = false;
+  let outputBusy = false;
+
+  const configIds = [
+    "sensingWorkspaceMode",
+    "sensingWorkspaceSelect",
+    "sensingNewWorkspaceName",
+    "sensingEntryMode",
+    "sensingEntrySelect",
+    "sensingEquipment",
+    "sensingSegmentation",
+    "sensingStreaming",
+    "sensingSynchronization",
+    "sensingHanddraw",
+    "sensingPreview",
+    "sensingIntrinsicFile",
+  ];
+
+  function language() {
+    const lang = document.documentElement.lang;
+    return I18N[lang] ? lang : "en";
+  }
+
+  function translate(key) {
+    return I18N[language()][key] || I18N.en[key] || key;
+  }
+
+  function updateLanguage() {
+    document.querySelectorAll("[data-sensing-i18n]").forEach((el) => {
+      el.textContent = translate(el.dataset.sensingI18n);
+    });
+    renderStatus();
+  }
+
+  function message(text, error = false) {
+    const el = $("sensingMessage");
+    el.textContent = text;
+    el.classList.toggle("sensing-error", error);
+  }
+
+  async function requestJSON(url, options = {}) {
+    const response = await fetch(url, {
+      cache: "no-store",
+      ...options,
+    });
+
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        if (typeof body.detail === "string") {
+          detail = body.detail;
+        } else if (body.detail) {
+          detail = JSON.stringify(body.detail);
+        }
+      } catch (_) {}
+      throw new Error(detail);
+    }
+
+    return response.json();
+  }
+
+  function postJSON(url, body) {
+    return requestJSON(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  function fillSelect(select, names, preferred) {
+    select.replaceChildren();
+
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.appendChild(option);
+    }
+
+    if (preferred && names.includes(preferred)) {
+      select.value = preferred;
+    }
+  }
+
+  function selectedWorkspaceName() {
+    const mode = $("sensingWorkspaceMode").value;
+    if (mode === "last") return workspaceData.last_workspace;
+    if (mode === "existing") return $("sensingWorkspaceSelect").value;
+    return null;
+  }
+
+  function updateConfigurationVisibility() {
+    const workspaceMode = $("sensingWorkspaceMode").value;
+
+    $("sensingExistingWorkspaceRow").classList.toggle(
+      "hidden", workspaceMode !== "existing"
+    );
+    $("sensingNewWorkspaceRow").classList.toggle(
+      "hidden", workspaceMode !== "new"
+    );
+
+    if (workspaceMode === "new") {
+      $("sensingEntryMode").value = "new";
+    }
+
+    $("sensingEntryMode").disabled =
+      actionBusy || sensingIsActive() || workspaceMode === "new";
+
+    $("sensingExistingEntryRow").classList.toggle(
+      "hidden", $("sensingEntryMode").value !== "existing"
+    );
+
+    const streaming = $("sensingStreaming").checked;
+    if (!streaming) {
+      $("sensingSynchronization").checked = false;
+    }
+    $("sensingSynchronization").disabled =
+      !streaming || actionBusy || sensingIsActive();
+
+    renderStatus();
+  }
+
+  async function refreshEntries() {
+    const workspace = selectedWorkspaceName();
+
+    entryData = { entries: [], latest_entry: null };
+    fillSelect($("sensingEntrySelect"), []);
+
+    if (!workspace) {
+      $("sensingWorkspaceInfo").textContent =
+        $("sensingWorkspaceMode").value === "new"
+          ? "New workspace and entry will be created on Start."
+          : "No workspace selected.";
+      updateConfigurationVisibility();
+      return;
+    }
+
+    loadingEntries = true;
+
+    try {
+      const result = await requestJSON(
+        `/api/system/workspaces/${encodeURIComponent(workspace)}/sensing-entries`
+      );
+
+      entryData = result;
+      fillSelect($("sensingEntrySelect"), result.entries, result.latest_entry);
+
+      if (result.entries.length === 0 &&
+          $("sensingEntryMode").value !== "new") {
+        $("sensingEntryMode").value = "new";
+      }
+
+      $("sensingWorkspaceInfo").textContent =
+        result.latest_entry
+          ? `Latest: ${result.latest_entry}`
+          : "No existing sensing entry.";
+
+    } catch (error) {
+      message(error.message, true);
+
+    } finally {
+      loadingEntries = false;
+      updateConfigurationVisibility();
+    }
+  }
+
+  async function refreshWorkspaces() {
+    try {
+      const previous = $("sensingWorkspaceSelect").value;
+      const result = await requestJSON("/api/system/workspaces");
+
+      workspaceData = result;
+
+      fillSelect(
+        $("sensingWorkspaceSelect"),
+        result.workspaces,
+        previous || result.last_workspace
+      );
+
+      await refreshEntries();
+
+    } catch (error) {
+      message(error.message, true);
+    }
+  }
+
+  function sensingIsActive() {
+    return ["Starting", "Ready", "Stopping"].includes(sensingState);
+  }
+
+  function renderStatus(process = null) {
+    if (process) sensingState = process.state || "Unavailable";
+
+    const dot = $("sensingStatusDot");
+    const label = $("sensingStatusText");
+
+    label.textContent = translate(sensingState.toLowerCase());
+
+    dot.className = "host-status-dot";
+    const cssState = sensingState.toLowerCase();
+    dot.classList.add(
+      ["ready", "starting", "stopping", "stopped"].includes(cssState)
+        ? cssState
+        : "unavailable"
+    );
+
+    if (process) {
+      $("sensingPid").textContent =
+        process.pid ? `PID: ${process.pid}` : "PID: —";
+    }
+
+    const active = sensingIsActive();
+
+    for (const id of configIds) {
+      $(id).disabled = active || actionBusy;
+    }
+
+    $("sensingEntryMode").disabled =
+      active || actionBusy || $("sensingWorkspaceMode").value === "new";
+
+    $("sensingSynchronization").disabled =
+      active || actionBusy || !$("sensingStreaming").checked;
+
+    $("btnRefreshSensingWorkspaces").disabled = active || actionBusy;
+
+    const validWorkspace =
+      $("sensingWorkspaceMode").value === "new"
+        ? $("sensingNewWorkspaceName").value.trim().length > 0
+        : !!selectedWorkspaceName();
+
+    const validEntry =
+      $("sensingEntryMode").value !== "existing" ||
+      !!$("sensingEntrySelect").value;
+
+    $("btnStartSensing").disabled =
+      active || actionBusy || loadingEntries ||
+      !validWorkspace || !validEntry ||
+      ($("sensingStreaming").checked && !hostReady);
+
+    $("btnStopSensing").disabled =
+      actionBusy || !["Starting", "Ready"].includes(sensingState);
+
+    for (const id of [
+      "btnSaveSensing",
+      "btnPauseSensing",
+      "btnSetSensingThickness",
+    ]) {
+      $(id).disabled = actionBusy || sensingState !== "Ready";
+    }
+
+    $("sensingThickness").disabled =
+      actionBusy || sensingState !== "Ready";
+  }
+
+  function startupConfiguration() {
+    const workspaceMode = $("sensingWorkspaceMode").value;
+    const entryMode = workspaceMode === "new"
+      ? "new"
+      : $("sensingEntryMode").value;
+
+    return {
+      workspace_mode: workspaceMode,
+      workspace_name:
+        workspaceMode === "existing"
+          ? $("sensingWorkspaceSelect").value
+          : workspaceMode === "new"
+            ? $("sensingNewWorkspaceName").value.trim()
+            : null,
+      entry_mode: entryMode,
+      entry_name:
+        entryMode === "existing"
+          ? $("sensingEntrySelect").value
+          : null,
+      equipment: $("sensingEquipment").value,
+      segmentation_mode: $("sensingSegmentation").value,
+      enable_streaming: $("sensingStreaming").checked,
+      enable_synchronization: $("sensingSynchronization").checked,
+      enable_handdraw: $("sensingHanddraw").checked,
+      enable_preview: $("sensingPreview").checked,
+      intrinsic_file: $("sensingIntrinsicFile").value.trim() || null,
+    };
+  }
+
+  async function runAction(url, body = {}) {
+    if (actionBusy) return;
+
+    actionBusy = true;
+    renderStatus();
+    message("");
+
+    try {
+      const result = await postJSON(url, body);
+
+      if (result.process) {
+        renderStatus(result.process);
+      }
+
+      message("Request accepted by Python.");
+    } catch (error) {
+      message(error.message, true);
+    } finally {
+      actionBusy = false;
+      renderStatus();
+    }
+  }
+
+  async function refreshOutput() {
+    if (outputBusy) return;
+
+    outputBusy = true;
+
+    try {
+      const data = await requestJSON("/api/system/sensing/output?limit=100");
+      const log = $("sensingLog");
+      const nearBottom =
+        log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+
+      const lines = Array.isArray(data.output) ? data.output : [];
+      log.textContent = lines.length
+        ? lines.join("\n")
+        : "No process output yet.";
+
+      if (nearBottom) log.scrollTop = log.scrollHeight;
+
+    } catch (error) {
+      $("sensingLog").textContent = `Output unavailable: ${error.message}`;
+    } finally {
+      outputBusy = false;
+    }
+  }
+
+  function updateSystemStatus(data) {
+    const processes = data?.processes || {};
+    hostReady = processes.stream_host?.state === "Ready";
+
+    renderStatus(processes.sensing || { state: "Unavailable", pid: null });
+
+    if (!$("settingsDrawer").classList.contains("hidden")) {
+      refreshOutput();
+    }
+  }
+
+  $("sensingWorkspaceMode").addEventListener("change", refreshEntries);
+  $("sensingWorkspaceSelect").addEventListener("change", refreshEntries);
+  $("sensingEntryMode").addEventListener("change", updateConfigurationVisibility);
+  $("sensingStreaming").addEventListener("change", updateConfigurationVisibility);
+  $("sensingNewWorkspaceName").addEventListener("input", renderStatus);
+
+  $("btnRefreshSensingWorkspaces").addEventListener("click", refreshWorkspaces);
+  $("btnRefreshSensingLog").addEventListener("click", refreshOutput);
+
+  $("btnStartSensing").addEventListener("click", async () => {
+    await runAction(
+      "/api/system/sensing/start",
+      startupConfiguration()
+    );
+  });
+
+  $("btnStopSensing").addEventListener("click", async () => {
+    await runAction("/api/system/sensing/stop");
+    await refreshWorkspaces();
+  });
+
+  $("btnPauseSensing").addEventListener("click", () => {
+    runAction("/api/system/sensing/command/pause-toggle");
+  });
+
+  $("btnSaveSensing").addEventListener("click", () => {
+    if (!confirm("Finalize and save the current sensing capture?")) return;
+    runAction("/api/system/sensing/command/save");
+  });
+
+  $("btnSetSensingThickness").addEventListener("click", () => {
+    const value = Number($("sensingThickness").value);
+    if (!Number.isFinite(value) || value < 0 || value > 10000) {
+      message("Enter a valid thickness in millimeters.", true);
+      return;
+    }
+    runAction("/api/system/sensing/command/thickness", {
+      thickness_mm: value,
+    });
+  });
+
+  const observer = new MutationObserver(updateLanguage);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["lang"],
+  });
+
+  window.eWoodXSensingPanel = { updateSystemStatus };
+
+  updateLanguage();
+  refreshWorkspaces();
+})();
