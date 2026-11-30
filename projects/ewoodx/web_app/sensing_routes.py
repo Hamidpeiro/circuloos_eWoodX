@@ -24,6 +24,9 @@ Windows is the primary target platform.
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
+import time
 
 from pathlib import Path
 from typing import Literal
@@ -33,6 +36,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
 )
 
 from pydantic import BaseModel, Field
@@ -51,6 +55,96 @@ router = APIRouter(
     tags=["Sensing Process"],
 )
 
+# =============================================================
+# Browser preview configuration
+# =============================================================
+
+WEB_PREVIEW_FPS = 5.0
+
+WEB_PREVIEW_MAX_AGE_SECONDS = 3.0
+
+
+def get_sensing_preview_path() -> Path:
+    """
+    Return the preview file used by this web server.
+
+    Each web-server process receives a distinct filename.
+
+    This avoids collisions between separate web-app
+    instances running on the same Windows computer.
+
+    The sensing subprocess receives this exact path
+    through its existing CLI argument.
+    """
+
+    return (
+        Path(tempfile.gettempdir())
+        / f"ewoodx_web_preview_{os.getpid()}.jpg"
+    )
+
+
+def get_sensing_preview_info(
+    request: Request,
+) -> dict:
+    """
+    Inspect the current preview without modifying it.
+
+    A preview is available only when:
+        - Sensing is running.
+        - The JPEG exists.
+        - The JPEG is recent.
+
+    An old file must never be reported as a
+    live sensing preview.
+    """
+
+    sensing = (
+        request.app.state.process_manager.get(
+            "sensing"
+        )
+    )
+
+    process_running = sensing.is_running
+
+    preview_path = (
+        get_sensing_preview_path()
+    )
+
+    available = False
+    age_seconds = None
+    size_bytes = 0
+
+    if process_running:
+
+        try:
+
+            stat = preview_path.stat()
+
+            age_seconds = max(
+                0.0,
+                time.time() - stat.st_mtime,
+            )
+
+            size_bytes = stat.st_size
+
+            available = (
+                size_bytes > 0
+                and age_seconds
+                <= WEB_PREVIEW_MAX_AGE_SECONDS
+            )
+
+        except OSError:
+
+            pass
+
+    return {
+        "enabled": True,
+        "process_running": process_running,
+        "available": available,
+        "age_seconds": age_seconds,
+        "size_bytes": size_bytes,
+        "max_fps": WEB_PREVIEW_FPS,
+    }
 
 # =============================================================
 # Startup configuration
@@ -360,7 +454,54 @@ async def start_sensing(
                     ),
                 )
 
-        arguments = build_sensing_arguments(config)
+        arguments = build_sensing_arguments(
+            config
+        )
+
+        # -------------------------------------------------
+        # Browser preview
+        # -------------------------------------------------
+
+        # Use the preview transport already implemented
+        # by sensing_entrypoint_stream.py.
+        #
+        # This does not change native OpenCV preview behavior.
+
+        preview_path = (
+            get_sensing_preview_path()
+        )
+
+        # Remove a stale file from any previous run.
+        # This is performed only after confirming sensing
+        # is not already running.
+
+        try:
+
+            preview_path.unlink(
+                missing_ok=True
+            )
+
+        except OSError as exc:
+
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Cannot initialize sensing preview: "
+                    f"{exc}"
+                ),
+            ) from exc
+
+        arguments.extend([
+            "--web-preview-path",
+            str(preview_path),
+
+            "--web-preview-fps",
+            str(WEB_PREVIEW_FPS),
+        ])
+
+        # -------------------------------------------------
+        # Existing sensing process startup
+        # -------------------------------------------------
 
         started = await asyncio.to_thread(
             manager.start,
@@ -456,6 +597,111 @@ async def get_sensing_output(
         "output": sensing.get_output(limit),
     }
 
+# =============================================================
+# Browser Preview Status
+# =============================================================
+
+@router.get("/preview/status")
+async def get_sensing_preview_status(
+    request: Request,
+) -> dict:
+    """
+    Return browser-preview availability.
+
+    No camera or sensing operation is started here.
+    """
+
+    return get_sensing_preview_info(
+        request
+    )
+
+# =============================================================
+# Browser Preview Frame
+# =============================================================
+
+@router.get("/preview")
+async def get_sensing_preview(
+    request: Request,
+) -> Response:
+    """
+    Return the most recent annotated sensing frame.
+
+    The image is produced by the existing
+    sensing composer and preview publisher.
+
+    This endpoint:
+        - Does not acquire camera frames.
+        - Does not execute segmentation.
+        - Does not modify sensing state.
+        - Does not create a sensing composer.
+    """
+
+    preview_info = (
+        get_sensing_preview_info(
+            request
+        )
+    )
+
+    if not preview_info["process_running"]:
+
+        raise HTTPException(
+            status_code=409,
+            detail="Sensing is not running.",
+        )
+
+    if not preview_info["available"]:
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Sensing preview is not available."
+            ),
+        )
+
+    preview_path = (
+        get_sensing_preview_path()
+    )
+
+    try:
+
+        # Read the JPEG into memory before sending it.
+        #
+        # This avoids keeping the file open while
+        # the sensing subprocess replaces it.
+
+        image_bytes = await asyncio.to_thread(
+            preview_path.read_bytes
+        )
+
+    except OSError:
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Sensing preview is temporarily "
+                "unavailable."
+            ),
+        )
+
+    if not image_bytes:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Sensing preview is empty.",
+        )
+
+    return Response(
+        content=image_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": (
+                "no-store, no-cache, "
+                "must-revalidate, max-age=0"
+            ),
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 # =============================================================
 # Runtime Sensing Commands
