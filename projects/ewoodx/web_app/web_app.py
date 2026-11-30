@@ -208,6 +208,22 @@ def create_app(
     async def projector_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "projector.html")
 
+    # ---------------------------------------------------------
+    # Actual physical projector preview
+    # ---------------------------------------------------------
+
+    @app.get("/projector-live")
+    async def projector_live_page() -> FileResponse:
+        """
+        Browser viewer for the rendered output of the
+        existing Python ProjectorRenderer.
+
+        Does not create another projector composer.
+        """
+        return FileResponse(
+            STATIC_DIR / "projector_live.html"
+        )
+
     @app.get("/api/state")
     async def get_state() -> JSONResponse:
         return JSONResponse(session.get_state_snapshot())

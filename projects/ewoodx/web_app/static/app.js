@@ -2333,11 +2333,23 @@
   }
 
   function openProjectorWindow() {
-    const url = `/projector?lang=${encodeURIComponent(lang)}`;
+    // Actual rendered output from the existing
+    // Python physical projector composer.
+
+    const url = "/projector-live";
+
     if (!projectorWin || projectorWin.closed) {
-      projectorWin = window.open(url, "eWoodXProjector", "width=1280,height=800");
+
+      projectorWin = window.open(
+        url,
+        "eWoodXPhysicalProjectorPreview",
+        "width=1280,height=800"
+      );
+
     } else {
+
       projectorWin.focus();
+
     }
   }
 

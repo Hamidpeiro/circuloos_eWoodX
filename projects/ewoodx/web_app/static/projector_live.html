@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1.0" />
+
+  <title>eWoodX · Physical Projector Preview</title>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #151515;
+      color: #e6e2d8;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .viewer-header {
+      height: 48px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 16px;
+      background: #222;
+      border-bottom: 1px solid #373737;
+    }
+
+    .viewer-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .viewer-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #a9a9a9;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #777;
+    }
+
+    .status-dot.live {
+      background: #38c878;
+    }
+
+    .status-dot.waiting {
+      background: #e3b650;
+    }
+
+    .status-dot.offline {
+      background: #d77863;
+    }
+
+    .viewer-stage {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: #000;
+    }
+
+    .viewer-image {
+      width: 100%;
+      height: 100%;
+      display: none;
+      object-fit: contain;
+      object-position: center;
+      background: #000;
+    }
+
+    .viewer-image.visible {
+      display: block;
+    }
+
+    .viewer-message {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      color: #999;
+      text-align: center;
+      font-size: 13px;
+    }
+
+    .viewer-message.hidden {
+      display: none;
+    }
+
+    .viewer-footer {
+      height: 28px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      background: #222;
+      border-top: 1px solid #373737;
+      color: #999;
+      font-size: 11px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <header class="viewer-header">
+
+    <div class="viewer-title">
+      eWoodX · Physical Projector
+    </div>
+
+    <div class="viewer-status">
+      <span
+        class="status-dot"
+        id="projectorLiveDot"
+      ></span>
+
+      <span id="projectorLiveStatus">
+        Connecting...
+      </span>
+    </div>
+
+  </header>
+
+  <main class="viewer-stage">
+
+    <img
+      class="viewer-image"
+      id="projectorLiveImage"
+      alt="Actual eWoodX projector output"
+    />
+
+    <div
+      class="viewer-message"
+      id="projectorLiveMessage"
+    >
+      Waiting for physical projector...
+    </div>
+
+  </main>
+
+  <footer class="viewer-footer">
+    Preview of the existing Python ProjectorRenderer output
+  </footer>
+
+  <script src="/static/projector_live.js?v=16"></script>
+
+</body>
+</html>
