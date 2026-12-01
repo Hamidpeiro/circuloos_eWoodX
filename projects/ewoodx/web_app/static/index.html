@@ -461,6 +461,14 @@
               </div>
             </div>
 
+            <div class="field">
+              <label for="sensingMode" data-sensing-i18n="sensing_mode">Sensing mode</label>
+              <select id="sensingMode">
+                <option value="continuous">Continuous</option>
+                <option value="snapshot">Snapshot</option>
+              </select>
+            </div>
+
             <!-- Runtime options -->
             <label class="check-line">
               <span data-sensing-i18n="streaming">Streaming</span>
@@ -1192,7 +1200,7 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=16"></script>
+  <script src="/static/sensing_panel.js?v=17"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
   <script src="/static/projector_panel.js?v=16"></script>
   <script src="/static/app.js?v=15"></script>

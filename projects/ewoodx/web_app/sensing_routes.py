@@ -178,6 +178,11 @@ class SensingStartRequest(BaseModel):
         "multi",
     ] = "multi"
 
+    sensing_mode: Literal[
+        "continuous",
+        "snapshot",
+    ] = "continuous"
+
     enable_handdraw: bool = False
     enable_streaming: bool = True
     enable_preview: bool = True
@@ -364,6 +369,9 @@ def build_sensing_arguments(
 
         "--segmentation-mode",
         config.segmentation_mode,
+
+        "--sensing-mode",
+        config.sensing_mode,
     ]
 
     if config.workspace_mode in ("existing", "new"):
@@ -797,6 +805,27 @@ async def save_sensing_capture(
         request=request,
         command="s",
         description="save",
+    )
+
+
+# =============================================================
+# Capture snapshot sensing result
+# =============================================================
+
+@router.post("/command/capture-snapshot")
+async def capture_sensing_snapshot(
+    request: Request,
+) -> dict:
+    """Request a snapshot capture through the existing sensing stdin command.
+
+    The sensing composer performs frame selection, saving, and publication.
+    A successful HTTP response confirms delivery, not persistence.
+    """
+
+    return await _send_sensing_command(
+        request=request,
+        command="c",
+        description="capture_snapshot",
     )
 
 

@@ -14,6 +14,9 @@
       refresh_workspaces: "Refresh workspaces",
       equipment: "Equipment",
       segmentation: "Segmentation",
+      sensing_mode: "Sensing mode",
+      save_entity: "Save Entity",
+      capture_snapshot: "Capture Snapshot",
       streaming: "Streaming",
       synchronization: "Capture synchronization",
       handdraw: "Handdraw detection",
@@ -42,6 +45,9 @@
       refresh_workspaces: "Actualizar espacios",
       equipment: "Equipo",
       segmentation: "Segmentación",
+      sensing_mode: "Modo de captura",
+      save_entity: "Guardar entidad",
+      capture_snapshot: "Capturar instantánea",
       streaming: "Transmisión",
       synchronization: "Sincronización de captura",
       handdraw: "Detección de dibujo manual",
@@ -70,6 +76,9 @@
       refresh_workspaces: "Werkruimtes vernieuwen",
       equipment: "Apparatuur",
       segmentation: "Segmentatie",
+      sensing_mode: "Scanmodus",
+      save_entity: "Entiteit opslaan",
+      capture_snapshot: "Momentopname vastleggen",
       streaming: "Streaming",
       synchronization: "Opnamesynchronisatie",
       handdraw: "Handtekeningdetectie",
@@ -106,6 +115,7 @@
     "sensingEntrySelect",
     "sensingEquipment",
     "sensingSegmentation",
+    "sensingMode",
     "sensingStreaming",
     "sensingSynchronization",
     "sensingHanddraw",
@@ -148,6 +158,7 @@
     $("sensingEntryMode").value = config.entry_mode || "latest";
     $("sensingEquipment").value = config.equipment || "webcam";
     $("sensingSegmentation").value = config.segmentation_mode || "multi";
+    $("sensingMode").value = config.sensing_mode || "continuous";
     $("sensingStreaming").checked = !!config.enable_streaming;
     $("sensingSynchronization").checked = !!config.enable_synchronization;
     $("sensingHanddraw").checked = !!config.enable_handdraw;
@@ -203,6 +214,7 @@
     document.querySelectorAll("[data-sensing-i18n]").forEach((el) => {
       el.textContent = translate(el.dataset.sensingI18n);
     });
+    renderSensingAction();
     renderStatus();
   }
 
@@ -359,6 +371,13 @@
     }
   }
 
+  function renderSensingAction() {
+    const snapshot = $("sensingMode").value === "snapshot";
+    const button = $("btnSaveSensing");
+    button.dataset.sensingI18n = snapshot ? "capture_snapshot" : "save_entity";
+    button.textContent = translate(button.dataset.sensingI18n);
+  }
+
   function sensingIsActive() {
     return ["Starting", "Ready", "Stopping"].includes(sensingState);
   }
@@ -384,6 +403,7 @@
         process.pid ? `PID: ${process.pid}` : "PID: —";
     }
 
+    renderSensingAction();
     const active = sensingIsActive();
 
     for (const id of configIds) {
@@ -449,6 +469,7 @@
           : null,
       equipment: $("sensingEquipment").value,
       segmentation_mode: $("sensingSegmentation").value,
+      sensing_mode: $("sensingMode").value,
       enable_streaming: $("sensingStreaming").checked,
       enable_synchronization: $("sensingSynchronization").checked,
       enable_handdraw: $("sensingHanddraw").checked,
@@ -543,6 +564,7 @@
   $("sensingWorkspaceSelect").addEventListener("change", refreshEntries);
   $("sensingEntryMode").addEventListener("change", updateConfigurationVisibility);
   $("sensingStreaming").addEventListener("change", updateConfigurationVisibility);
+  $("sensingMode").addEventListener("change", renderSensingAction);
   $("sensingNewWorkspaceName").addEventListener("input", renderStatus);
 
   $("btnRefreshSensingWorkspaces").addEventListener("click", refreshWorkspaces);
@@ -565,8 +587,14 @@
   });
 
   $("btnSaveSensing").addEventListener("click", () => {
-    if (!confirm("Finalize and save the current sensing capture?")) return;
-    runAction("/api/system/sensing/command/save");
+    const snapshot = $("sensingMode").value === "snapshot";
+    const prompt = snapshot
+      ? "Capture and save the latest valid processed frame?"
+      : "Finalize and save the current sensing capture?";
+    if (!confirm(prompt)) return;
+    runAction(snapshot
+      ? "/api/system/sensing/command/capture-snapshot"
+      : "/api/system/sensing/command/save");
   });
 
   $("btnSetSensingThickness").addEventListener("click", () => {
