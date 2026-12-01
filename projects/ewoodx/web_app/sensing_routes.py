@@ -24,6 +24,7 @@ Windows is the primary target platform.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 import time
@@ -60,6 +61,8 @@ router = APIRouter(
 # =============================================================
 
 WEB_PREVIEW_FPS = 5.0
+WEB_STATUS_MARKER = "[eWoodX][SENSING_STATUS] "
+WEB_STATUS_MAX_AGE_SECONDS = 8.0
 
 WEB_PREVIEW_MAX_AGE_SECONDS = 3.0
 
@@ -499,6 +502,8 @@ async def start_sensing(
                 ),
             ) from exc
 
+        arguments.append("--enable-web-status")
+
         arguments.extend([
             "--web-preview-path",
             str(preview_path),
@@ -604,6 +609,37 @@ async def get_sensing_output(
         "status": sensing.get_status(),
         "output": sensing.get_output(limit),
     }
+
+# =============================================================
+# Composer-owned operational status, transported through stdout
+# =============================================================
+
+@router.get("/operational-status")
+async def get_sensing_operational_status(request: Request) -> dict:
+    """Return the latest live composer status without creating another state model."""
+
+    sensing = request.app.state.process_manager.get("sensing")
+    process = sensing.get_status()
+    if not sensing.is_running:
+        return {"available": False, "process": process, "status": None}
+
+    for line in reversed(sensing.get_output(500)):
+        # input() prints a prompt without a trailing newline; a status
+        # message may therefore share the same stdout line as that prompt.
+        marker_index = line.find(WEB_STATUS_MARKER)
+        if marker_index < 0:
+            continue
+        try:
+            status = json.loads(line[marker_index + len(WEB_STATUS_MARKER):])
+            reported_at = float(status.get("reported_at", 0))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            continue
+        if 0 <= time.time() - reported_at <= WEB_STATUS_MAX_AGE_SECONDS:
+            return {"available": True, "process": process, "status": status}
+        break
+
+    return {"available": False, "process": process, "status": None}
+
 
 # =============================================================
 # Browser Preview Status

@@ -545,6 +545,12 @@
             </div>
 
             <div class="sensing-information" id="sensingMessage"></div>
+            <div class="sensing-information" id="sensingOperationalInfo" aria-live="polite">
+              <div id="sensingOperationalState">Operational status unavailable</div>
+              <div id="sensingValidFrame">Frame availability unknown</div>
+              <div id="sensingLastSaved">No saved entity reported</div>
+              <div id="sensingRetryStatus"></div>
+            </div>
 
             <details class="settings-fold" id="sensingDiagnostics">
 <summary>Diagnostics</summary>
@@ -1200,7 +1206,7 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=17"></script>
+  <script src="/static/sensing_panel.js?v=18"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
   <script src="/static/projector_panel.js?v=16"></script>
   <script src="/static/app.js?v=15"></script>

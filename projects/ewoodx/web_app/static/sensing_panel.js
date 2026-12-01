@@ -106,6 +106,10 @@
   let actionBusy = false;
   let loadingEntries = false;
   let outputBusy = false;
+  let operationalBusy = false;
+  let operationalStatus = null;
+  let pendingSave = null;
+
 
   const configIds = [
     "sensingWorkspaceMode",
@@ -479,7 +483,7 @@
   }
 
   async function runAction(url, body = {}) {
-    if (actionBusy) return;
+    if (actionBusy) return false;
 
     actionBusy = true;
     renderStatus();
@@ -492,9 +496,11 @@
         renderStatus(result.process);
       }
 
-      message("Request accepted by Python.");
+      message("Request delivered to Python; completion is not yet confirmed.");
+      return true;
     } catch (error) {
       message(error.message, true);
+      return false;
     } finally {
       actionBusy = false;
       renderStatus();
@@ -526,11 +532,59 @@
     }
   }
 
+  function renderOperationalStatus() {
+    const status = operationalStatus;
+    $("sensingOperationalState").textContent = status
+      ? `${status.sensing_mode || "Sensing"} · ${status.paused ? "Paused" : "Processing"}`
+      : "Operational status unavailable";
+    $("sensingValidFrame").textContent = status
+      ? (status.has_valid_measurement ? "Valid frame available" : "Waiting for valid frame")
+      : "Frame availability unknown";
+    $("sensingLastSaved").textContent = status?.last_finalized_entity_id
+      ? `Last saved entity: ${status.last_finalized_entity_id}`
+      : "No saved entity reported";
+    $("sensingRetryStatus").textContent = status?.snapshot_pending_retry
+      ? "Previous snapshot retained for retry" : "";
+  }
+
+  async function refreshOperationalStatus() {
+    if (operationalBusy) return;
+    operationalBusy = true;
+    try {
+      const response = await requestJSON("/api/system/sensing/operational-status");
+      operationalStatus = response.available ? response.status : null;
+      if (pendingSave && operationalStatus) {
+        const savedId = operationalStatus.last_finalized_entity_id;
+        if (savedId && savedId !== pendingSave.beforeId) {
+          pendingSave = null;
+          message(`Entity saved successfully: ${savedId}`);
+        } else if (operationalStatus.last_error &&
+                   operationalStatus.last_error !== pendingSave.beforeError) {
+          pendingSave = null;
+          message(`Sensing command error: ${operationalStatus.last_error}`, true);
+        }
+      }
+      renderOperationalStatus();
+    } catch (error) {
+      operationalStatus = null;
+      renderOperationalStatus();
+    } finally {
+      operationalBusy = false;
+    }
+  }
+
   function updateSystemStatus(data) {
     const processes = data?.processes || {};
     hostReady = processes.stream_host?.state === "Ready";
 
     renderStatus(processes.sensing || { state: "Unavailable", pid: null });
+    if (processes.sensing?.state === "Ready") {
+      refreshOperationalStatus();
+    } else {
+      operationalStatus = null;
+      pendingSave = null;
+      renderOperationalStatus();
+    }
 
     if (!$("settingsDrawer").classList.contains("hidden")) {
       refreshOutput();
@@ -570,32 +624,54 @@
   $("btnRefreshSensingWorkspaces").addEventListener("click", refreshWorkspaces);
   $("btnRefreshSensingLog").addEventListener("click", refreshOutput);
 
-  $("btnStartSensing").addEventListener("click", async () => {
-    await runAction(
-      "/api/system/sensing/start",
-      startupConfiguration()
-    );
-  });
+  async function startSensing() {
+    if (sensingIsActive() || actionBusy) return false;
+    return runAction("/api/system/sensing/start", startupConfiguration());
+  }
 
-  $("btnStopSensing").addEventListener("click", async () => {
-    await runAction("/api/system/sensing/stop");
-    await refreshWorkspaces();
-  });
+  async function stopSensing() {
+    if (!sensingIsActive() || actionBusy) return false;
+    const accepted = await runAction("/api/system/sensing/stop");
+    if (accepted) await refreshWorkspaces();
+    return accepted;
+  }
 
-  $("btnPauseSensing").addEventListener("click", () => {
-    runAction("/api/system/sensing/command/pause-toggle");
-  });
+  function pauseSensing() {
+    if (sensingState !== "Ready" || actionBusy) return Promise.resolve(false);
+    return runAction("/api/system/sensing/command/pause-toggle");
+  }
 
-  $("btnSaveSensing").addEventListener("click", () => {
+  async function captureOrSave() {
+    if (sensingState !== "Ready" || actionBusy) return false;
     const snapshot = $("sensingMode").value === "snapshot";
     const prompt = snapshot
       ? "Capture and save the latest valid processed frame?"
       : "Finalize and save the current sensing capture?";
-    if (!confirm(prompt)) return;
-    runAction(snapshot
+    if (!confirm(prompt)) return false;
+    pendingSave = {
+      beforeId: operationalStatus?.last_finalized_entity_id || null,
+      beforeError: operationalStatus?.last_error || null,
+    };
+    const accepted = await runAction(snapshot
       ? "/api/system/sensing/command/capture-snapshot"
       : "/api/system/sensing/command/save");
-  });
+    if (!accepted) pendingSave = null;
+    return accepted;
+  }
+
+  function getSensingState() {
+    return {
+      process_state: sensingState,
+      sensing_mode: $("sensingMode").value,
+      operational_status: operationalStatus,
+      configuration_locked: configLocked,
+    };
+  }
+
+  $("btnStartSensing").addEventListener("click", startSensing);
+  $("btnStopSensing").addEventListener("click", stopSensing);
+  $("btnPauseSensing").addEventListener("click", pauseSensing);
+  $("btnSaveSensing").addEventListener("click", captureOrSave);
 
   $("btnSetSensingThickness").addEventListener("click", () => {
     const value = Number($("sensingThickness").value);
@@ -614,7 +690,14 @@
     attributeFilter: ["lang"],
   });
 
-  window.eWoodXSensingPanel = { updateSystemStatus };
+  window.eWoodXSensingPanel = {
+    updateSystemStatus,
+    startSensing,
+    stopSensing,
+    pauseSensing,
+    captureOrSave,
+    getSensingState,
+  };
 
   updateLanguage();
   initializeConfiguration();
