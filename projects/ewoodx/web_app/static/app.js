@@ -7,6 +7,19 @@
   const I18N = {
     en: {
       scan: "Scan",
+      operator_sensing: "Sensing",
+      scan_start: "Start Scan",
+      scan_stop: "Stop Scan",
+      scan_capture: "Capture",
+      scan_next: "Next Scan",
+      scan_pause: "Pause",
+      scan_resume: "Resume",
+      scan_waiting: "Waiting for sensing",
+      scan_valid: "Valid frame",
+      scan_no_frame: "No valid frame",
+      scan_paused: "Paused",
+      scan_processing: "Processing",
+      scan_saved: "Saved",
       upload: "Upload",
       send: "Send",
       sent: "Sent",
@@ -108,6 +121,19 @@
     },
     es: {
       scan: "Escanear",
+      operator_sensing: "Captura",
+      scan_start: "Iniciar escaneo",
+      scan_stop: "Detener escaneo",
+      scan_capture: "Capturar",
+      scan_next: "Siguiente escaneo",
+      scan_pause: "Pausar",
+      scan_resume: "Reanudar",
+      scan_waiting: "Esperando captura",
+      scan_valid: "Fotograma válido",
+      scan_no_frame: "Sin fotograma válido",
+      scan_paused: "Pausado",
+      scan_processing: "Procesando",
+      scan_saved: "Guardado",
       upload: "Subir",
       send: "Enviar",
       sent: "Enviado",
@@ -209,6 +235,19 @@
     },
     nl: {
       scan: "Scannen",
+      operator_sensing: "Scannen",
+      scan_start: "Scan starten",
+      scan_stop: "Scan stoppen",
+      scan_capture: "Vastleggen",
+      scan_next: "Volgende scan",
+      scan_pause: "Pauzeren",
+      scan_resume: "Hervatten",
+      scan_waiting: "Wachten op scan",
+      scan_valid: "Geldig beeld",
+      scan_no_frame: "Geen geldig beeld",
+      scan_paused: "Gepauzeerd",
+      scan_processing: "Verwerken",
+      scan_saved: "Opgeslagen",
       upload: "Uploaden",
       send: "Zenden",
       sent: "Verzonden",
@@ -332,6 +371,7 @@
       updateUI();
       renderAll();
     }
+    renderOperatorSensing();
   }
 
   // -------------------------------------------------------------------
@@ -2767,6 +2807,93 @@
 
 
   // -------------------------------------------------------------------
+  // Main operator sensing controls
+  // -------------------------------------------------------------------
+
+  let operatorSensingBusy = false;
+
+  function renderOperatorSensing() {
+    const controller = window.eWoodXSensingPanel;
+    const info = controller?.getSensingState?.() || null;
+    const processState = info?.process_state || "Unavailable";
+    const ready = processState === "Ready";
+    const active = ["Starting", "Ready", "Stopping"].includes(processState);
+    const operational = info?.operational_status || null;
+    const snapshot = (info?.sensing_mode || "continuous") === "snapshot";
+    const paused = Boolean(operational?.paused);
+
+    const startStop = $("btnOperatorSensingToggle");
+    const capture = $("btnOperatorCapture");
+    const pause = $("btnOperatorPause");
+    if (!startStop || !capture || !pause) return;
+
+    startStop.querySelector("span").textContent = t(active ? "scan_stop" : "scan_start");
+    capture.querySelector("span").textContent = t(snapshot ? "scan_capture" : "scan_next");
+    pause.querySelector("span").textContent = t(paused ? "scan_resume" : "scan_pause");
+
+    startStop.disabled = operatorSensingBusy || !["Stopped", "Starting", "Ready"].includes(processState);
+    capture.disabled = operatorSensingBusy || !ready || !operational ||
+      (!operational.has_valid_measurement && !operational.snapshot_pending_retry);
+    pause.disabled = operatorSensingBusy || !ready;
+
+    $("operatorSensingStatus").textContent = ready
+      ? t(paused ? "scan_paused" : "scan_processing")
+      : processState;
+    const mode = snapshot ? "Snapshot" : "Continuous";
+    const frame = operational
+      ? t(operational.has_valid_measurement ? "scan_valid" : "scan_no_frame")
+      : t("scan_waiting");
+    const lastId = operational?.last_finalized_entity_id;
+    $("operatorSensingMeta").textContent =
+      mode + " · " + frame + (lastId ? " · " + t("scan_saved") + ": " + lastId : "");
+    $("operatorSensingMeta").title = $("operatorSensingMeta").textContent;
+  }
+
+  $("btnOperatorSensingToggle").addEventListener("click", async () => {
+    if (operatorSensingBusy) return;
+    const controller = window.eWoodXSensingPanel;
+    if (!controller) return;
+    operatorSensingBusy = true;
+    renderOperatorSensing();
+    try {
+      const current = controller.getSensingState();
+      if (["Starting", "Ready"].includes(current.process_state)) {
+        await controller.stopSensing();
+      } else if (current.process_state === "Stopped") {
+        await controller.startSensing();
+      }
+      await refreshHostStatus();
+    } finally {
+      operatorSensingBusy = false;
+      renderOperatorSensing();
+    }
+  });
+
+  $("btnOperatorCapture").addEventListener("click", async () => {
+    if (operatorSensingBusy) return;
+    operatorSensingBusy = true;
+    renderOperatorSensing();
+    try {
+      await window.eWoodXSensingPanel?.captureOrSave();
+    } finally {
+      operatorSensingBusy = false;
+      renderOperatorSensing();
+    }
+  });
+
+  $("btnOperatorPause").addEventListener("click", async () => {
+    if (operatorSensingBusy) return;
+    operatorSensingBusy = true;
+    renderOperatorSensing();
+    try {
+      await window.eWoodXSensingPanel?.pauseSensing();
+    } finally {
+      operatorSensingBusy = false;
+      renderOperatorSensing();
+    }
+  });
+
+  // -------------------------------------------------------------------
   // Stream Host — Python-managed Process Controls
   // -------------------------------------------------------------------
 
@@ -2837,6 +2964,7 @@
       // Reuse the same Python system-status response
       // for the independent sensing panel.
       window.eWoodXSensingPanel?.updateSystemStatus(data);
+      renderOperatorSensing();
 
       // Reuse the same status response for
       // the live sensing viewer.
@@ -2849,6 +2977,7 @@
       console.warn("Stream Host status unavailable:", error);
       renderHostStatus(null);
       window.eWoodXSensingPanel?.updateSystemStatus(null);
+      renderOperatorSensing();
       window.eWoodXSensingViewer?.updateSystemStatus(null);
       window.eWoodXProjectorPanel?.updateSystemStatus(null);
 

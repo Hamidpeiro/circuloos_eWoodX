@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 
 </head>
 <body>
@@ -188,8 +188,30 @@
       </footer>
     </section>
 
-    <!-- BOTTOM: TACTILE SWISS KIOSK CONSOLE (ONLY 4 CORE ACTIONS) -->
+    <!-- MAIN OPERATOR CONSOLE — sensing controls reuse sensing_panel.js. -->
     <section class="kiosk-console">
+      <div class="operator-sensing-row" aria-label="Sensing controls">
+        <div class="operator-sensing-heading">
+          <span class="operator-sensing-title" data-i18n="operator_sensing">Sensing</span>
+          <span class="operator-sensing-status" id="operatorSensingStatus" role="status" aria-live="polite">Stopped</span>
+        </div>
+        <div class="operator-sensing-buttons">
+          <button type="button" class="btn-primary operator-sensing-btn"
+                  id="btnOperatorSensingToggle" disabled>
+            <span data-i18n="scan_start">Start Scan</span>
+          </button>
+          <button type="button" class="btn-secondary operator-sensing-btn"
+                  id="btnOperatorCapture" disabled>
+            <span data-i18n="scan_capture">Capture</span>
+          </button>
+          <button type="button" class="btn-ghost operator-sensing-btn"
+                  id="btnOperatorPause" disabled>
+            <span data-i18n="scan_pause">Pause</span>
+          </button>
+        </div>
+        <div class="operator-sensing-meta" id="operatorSensingMeta">—</div>
+      </div>
+      <!-- Existing Design console: scan/re-scan, upload, progressive steps and send. -->
       <!-- 1. SCAN (Next board) + RE-SCAN (Same bumped/moved board -> rigid re-anchor & re-project) -->
       <div class="cmd-col">
         <div class="cmd-pair">
@@ -1209,6 +1231,6 @@
   <script src="/static/sensing_panel.js?v=18"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
   <script src="/static/projector_panel.js?v=16"></script>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

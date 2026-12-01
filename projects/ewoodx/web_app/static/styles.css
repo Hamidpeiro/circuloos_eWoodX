@@ -362,7 +362,7 @@ button:disabled {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-rows: 1fr 122px;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
 }
 
@@ -372,8 +372,80 @@ button:disabled {
   padding: 12px 20px;
   display: grid;
   grid-template-columns: 1fr 1.08fr 1.45fr 1fr;
+  grid-template-rows: 40px minmax(78px, auto);
   align-items: stretch;
   gap: 12px;
+}
+
+/* Operator sensing controls — separate from the existing Design console. */
+.operator-sensing-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(140px, 0.9fr) minmax(370px, 2fr) minmax(180px, 1.4fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.operator-sensing-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.operator-sensing-title {
+  color: var(--ink);
+  font-weight: 700;
+}
+.operator-sensing-status,
+.operator-sensing-meta {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--neutral);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.operator-sensing-buttons {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.operator-sensing-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+.operator-sensing-meta {
+  text-align: right;
+}
+@media (max-width: 1100px) {
+  .operator-sensing-row {
+    grid-template-columns: 130px 1fr;
+    grid-template-rows: auto auto;
+  }
+  .operator-sensing-meta {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .kiosk-console {
+    grid-template-rows: auto minmax(78px, auto);
+  }
+}
+@media (max-width: 768px) {
+  .operator-sensing-row {
+    grid-template-columns: 1fr;
+  }
+  .operator-sensing-meta {
+    grid-column: auto;
+  }
+  .operator-sensing-buttons {
+    flex-wrap: wrap;
+  }
 }
 
 .cmd-col {
