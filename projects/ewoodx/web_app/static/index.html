@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=17" />
+  <link rel="stylesheet" href="/static/styles.css?v=18" />
 
 </head>
 <body>
@@ -190,10 +190,33 @@
 
     <!-- MAIN OPERATOR CONSOLE — sensing controls reuse sensing_panel.js. -->
     <section class="kiosk-console">
+      <div class="operator-system-row" aria-label="System controls">
+        <div class="operator-system-heading">
+          <span class="operator-sensing-title" data-i18n="operator_system">System</span>
+          <span class="operator-sensing-status" id="operatorSystemStatus" role="status" aria-live="polite">Stopped</span>
+        </div>
+        <div class="operator-system-buttons">
+          <button type="button" class="btn-primary operator-sensing-btn"
+                  id="btnOperatorSystemStart" disabled>
+            <span data-i18n="system_start">System Start</span>
+          </button>
+          <button type="button" class="btn-ghost operator-sensing-btn"
+                  id="btnOperatorSystemStop" disabled>
+            <span data-i18n="system_stop">System Stop</span>
+          </button>
+        </div>
+        <div class="operator-sensing-meta" id="operatorSystemMeta">Stream Host · Design Client</div>
+      </div>
       <div class="operator-sensing-row" aria-label="Sensing controls">
         <div class="operator-sensing-heading">
           <span class="operator-sensing-title" data-i18n="operator_sensing">Sensing</span>
           <span class="operator-sensing-status" id="operatorSensingStatus" role="status" aria-live="polite">Stopped</span>
+          <label class="operator-mode-label" for="operatorSensingMode" data-i18n="scan_mode_label">Mode</label>
+          <select class="operator-mode-select" id="operatorSensingMode"
+                  aria-label="Sensing mode" disabled>
+            <option value="continuous">Continuous</option>
+            <option value="snapshot">Snapshot</option>
+          </select>
         </div>
         <div class="operator-sensing-buttons">
           <button type="button" class="btn-primary operator-sensing-btn"
@@ -1231,6 +1254,6 @@
   <script src="/static/sensing_panel.js?v=18"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
   <script src="/static/projector_panel.js?v=16"></script>
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>

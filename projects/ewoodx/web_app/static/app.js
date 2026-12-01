@@ -8,6 +8,14 @@
     en: {
       scan: "Scan",
       operator_sensing: "Sensing",
+      operator_system: "System",
+      system_start: "System Start",
+      system_stop: "System Stop",
+      system_ready: "Ready",
+      system_partial: "Host only",
+      system_stopped: "Stopped",
+      system_busy: "Working",
+      scan_mode_label: "Mode",
       scan_start: "Start Scan",
       scan_stop: "Stop Scan",
       scan_capture: "Capture",
@@ -122,6 +130,14 @@
     es: {
       scan: "Escanear",
       operator_sensing: "Captura",
+      operator_system: "Sistema",
+      system_start: "Iniciar sistema",
+      system_stop: "Detener sistema",
+      system_ready: "Listo",
+      system_partial: "Solo host",
+      system_stopped: "Detenido",
+      system_busy: "Procesando",
+      scan_mode_label: "Modo",
       scan_start: "Iniciar escaneo",
       scan_stop: "Detener escaneo",
       scan_capture: "Capturar",
@@ -236,6 +252,14 @@
     nl: {
       scan: "Scannen",
       operator_sensing: "Scannen",
+      operator_system: "Systeem",
+      system_start: "Systeem starten",
+      system_stop: "Systeem stoppen",
+      system_ready: "Gereed",
+      system_partial: "Alleen host",
+      system_stopped: "Gestopt",
+      system_busy: "Bezig",
+      scan_mode_label: "Modus",
       scan_start: "Scan starten",
       scan_stop: "Scan stoppen",
       scan_capture: "Vastleggen",
@@ -372,6 +396,7 @@
       renderAll();
     }
     renderOperatorSensing();
+    renderOperatorSystem();
   }
 
   // -------------------------------------------------------------------
@@ -521,6 +546,7 @@
     ensureRaster("preview", state.projector_display.raster_mode || "invert_high_contrast");
 
     updateUI();
+    renderOperatorSystem();
 
     const curDesignId = state.design ? state.design.design_id : null;
     if (!cam.initialized || curDesignId !== prevDesignId) {
@@ -2665,13 +2691,19 @@
   $("fineOffY").addEventListener("change", (ev) =>
     postJson("/api/projector/display", { fine_offset_y_mm: parseFloat(ev.target.value) || 0 })
   );
-  $("btnConnectStream").addEventListener("click", () =>
-    postJson("/api/stream/connect", {
+  function connectDesignClient() {
+    return postJson("/api/stream/connect", {
       host: $("streamHostInput").value.trim() || "127.0.0.1",
       port: parseInt($("streamPortInput").value, 10) || 6203,
-    })
-  );
-  $("btnDisconnectStream").addEventListener("click", () => postJson("/api/stream/disconnect"));
+    });
+  }
+
+  function disconnectDesignClient() {
+    return postJson("/api/stream/disconnect");
+  }
+
+  $("btnConnectStream").addEventListener("click", connectDesignClient);
+  $("btnDisconnectStream").addEventListener("click", disconnectDesignClient);
   $("btnExportProjectorJson").addEventListener("click", () => {
     window.open("/api/export/projector-json", "_blank");
   });
@@ -2827,6 +2859,15 @@
     const pause = $("btnOperatorPause");
     if (!startStop || !capture || !pause) return;
 
+    const mainMode = $("operatorSensingMode");
+    if (mainMode) {
+      mainMode.value = info?.sensing_mode || "continuous";
+      mainMode.disabled = !info || info.configuration_locked || active || operatorSensingBusy;
+      mainMode.title = info?.configuration_locked
+        ? "Unlock the Sensing configuration in Settings to change the mode."
+        : (active ? "Stop sensing before changing the mode." : "");
+    }
+
     startStop.querySelector("span").textContent = t(active ? "scan_stop" : "scan_start");
     capture.querySelector("span").textContent = t(snapshot ? "scan_capture" : "scan_next");
     pause.querySelector("span").textContent = t(paused ? "scan_resume" : "scan_pause");
@@ -2848,6 +2889,20 @@
       mode + " · " + frame + (lastId ? " · " + t("scan_saved") + ": " + lastId : "");
     $("operatorSensingMeta").title = $("operatorSensingMeta").textContent;
   }
+
+  $("operatorSensingMode").addEventListener("change", (event) => {
+    const controller = window.eWoodXSensingPanel;
+    const info = controller?.getSensingState?.();
+    const settingsMode = $("sensingMode");
+    if (!info || info.configuration_locked ||
+        ["Starting", "Ready", "Stopping"].includes(info.process_state)) {
+      renderOperatorSensing();
+      return;
+    }
+    settingsMode.value = event.target.value;
+    settingsMode.dispatchEvent(new Event("change", { bubbles: true }));
+    renderOperatorSensing();
+  });
 
   $("btnOperatorSensingToggle").addEventListener("click", async () => {
     if (operatorSensingBusy) return;
@@ -2894,6 +2949,160 @@
   });
 
   // -------------------------------------------------------------------
+  // System lifecycle — existing Host + Design connection, in sequence
+  // -------------------------------------------------------------------
+
+  let operatorSystemBusy = false;
+  let operatorSystemStatusText = "";
+
+  function renderOperatorSystem() {
+    const hostReady = hostProcessState === "Ready";
+    const hostRunning = ["Starting", "Ready", "Stopping"].includes(hostProcessState);
+    const designConnected = !!state?.stream?.connected;
+    const fullyReady = hostReady && designConnected;
+
+    $("btnOperatorSystemStart").disabled = operatorSystemBusy || fullyReady ||
+      !["Stopped", "Starting", "Ready"].includes(hostProcessState);
+    $("btnOperatorSystemStop").disabled = operatorSystemBusy || (!hostRunning && !designConnected);
+
+    $("operatorSystemStatus").textContent = operatorSystemBusy
+      ? t("system_busy")
+      : fullyReady ? t("system_ready")
+      : hostRunning ? t("system_partial")
+      : t("system_stopped");
+    $("operatorSystemMeta").textContent = operatorSystemBusy && operatorSystemStatusText
+      ? operatorSystemStatusText
+      : "Stream Host: " + hostProcessState + " · Design: " +
+        (designConnected ? "Connected" : "Disconnected");
+  }
+
+  async function getFreshSystemProcesses() {
+    const data = await api("/api/system/status");
+    renderHostStatus(data.processes?.stream_host);
+    window.eWoodXSensingPanel?.updateSystemStatus(data);
+    window.eWoodXProjectorPanel?.updateSystemStatus(data);
+    return data.processes || {};
+  }
+
+  async function waitForHostReady() {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const processes = await getFreshSystemProcesses();
+      const host = processes.stream_host;
+      if (host?.state === "Ready") return;
+      if (host?.state === "Stopped" && attempt > 1) {
+        throw new Error("Stream Host exited before becoming Ready.");
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error("Timed out waiting for Stream Host readiness.");
+  }
+
+  async function refreshDesignConnectionState() {
+    const latest = await api("/api/state");
+    applyState(latest);
+    return !!latest?.stream?.connected;
+  }
+
+  async function runOperatorSystemStart() {
+    if (operatorSystemBusy) return;
+    operatorSystemBusy = true;
+    try {
+      operatorSystemStatusText = "Checking Stream Host";
+      renderOperatorSystem();
+      let processes = await getFreshSystemProcesses();
+      if (processes.stream_host?.state === "Stopped") {
+        operatorSystemStatusText = "Starting Stream Host";
+        renderOperatorSystem();
+        const started = await runHostAction("/api/system/host/start");
+        if (!started) throw new Error("Stream Host start failed.");
+      } else if (!["Ready", "Starting"].includes(processes.stream_host?.state)) {
+        throw new Error("Stream Host cannot be started from its current state.");
+      }
+
+      operatorSystemStatusText = "Waiting for Host readiness";
+      renderOperatorSystem();
+      await waitForHostReady();
+
+      operatorSystemStatusText = "Connecting Design client";
+      renderOperatorSystem();
+      const alreadyConnected = await refreshDesignConnectionState();
+      if (!alreadyConnected) {
+        await connectDesignClient();
+        if (!await refreshDesignConnectionState()) {
+          throw new Error("Design client did not report Connected.");
+        }
+      }
+
+      showToast("System Ready: Stream Host + Design client.");
+    } catch (error) {
+      console.error("System Start failed:", error);
+      showToast(error.message);
+    } finally {
+      operatorSystemBusy = false;
+      operatorSystemStatusText = "";
+      await refreshHostStatus();
+      renderOperatorSystem();
+    }
+  }
+
+  async function runOperatorSystemStop() {
+    if (operatorSystemBusy) return;
+    operatorSystemBusy = true;
+    try {
+      operatorSystemStatusText = "Stopping Sensing";
+      renderOperatorSystem();
+      let processes = await getFreshSystemProcesses();
+      if (["Starting", "Ready"].includes(processes.sensing?.state)) {
+        const stopped = await window.eWoodXSensingPanel?.stopSensing();
+        if (!stopped) throw new Error("Sensing did not accept Stop.");
+      }
+      processes = await getFreshSystemProcesses();
+      if (["Starting", "Ready", "Stopping"].includes(processes.sensing?.state)) {
+        throw new Error("Sensing is still running; Host left untouched.");
+      }
+
+      operatorSystemStatusText = "Stopping physical Projector";
+      renderOperatorSystem();
+      if (["Starting", "Ready"].includes(processes.projector?.state)) {
+        await postJson("/api/system/projector/stop");
+      }
+      processes = await getFreshSystemProcesses();
+      if (["Starting", "Ready", "Stopping"].includes(processes.projector?.state)) {
+        throw new Error("Projector is still running; Host left untouched.");
+      }
+
+      operatorSystemStatusText = "Disconnecting Design client";
+      renderOperatorSystem();
+      if (await refreshDesignConnectionState()) {
+        await disconnectDesignClient();
+        if (await refreshDesignConnectionState()) {
+          throw new Error("Design client is still connected; Host left untouched.");
+        }
+      }
+
+      operatorSystemStatusText = "Stopping Stream Host";
+      renderOperatorSystem();
+      processes = await getFreshSystemProcesses();
+      if (["Starting", "Ready"].includes(processes.stream_host?.state)) {
+        const stopped = await runHostAction("/api/system/host/stop");
+        if (!stopped) throw new Error("Stream Host stop failed.");
+      }
+      showToast("System stopped.");
+    } catch (error) {
+      console.error("System Stop failed:", error);
+      showToast(error.message);
+    } finally {
+      operatorSystemBusy = false;
+      operatorSystemStatusText = "";
+      await refreshHostStatus();
+      renderOperatorSystem();
+    }
+  }
+
+  $("btnOperatorSystemStart").addEventListener("click", runOperatorSystemStart);
+  $("btnOperatorSystemStop").addEventListener("click", runOperatorSystemStop);
+
+  // -------------------------------------------------------------------
   // Stream Host — Python-managed Process Controls
   // -------------------------------------------------------------------
 
@@ -2911,6 +3120,7 @@
 
     const currentState = process?.state || "Unavailable";
     hostProcessState = currentState;
+    renderOperatorSystem();
 
     const stateKey = `host_state_${currentState.toLowerCase()}`;
 
@@ -3032,7 +3242,8 @@
   }
 
   async function runHostAction(endpoint) {
-    if (hostActionBusy) return;
+    if (hostActionBusy) return false;
+    let succeeded = false;
 
     hostActionBusy = true;
     renderHostStatus({
@@ -3063,6 +3274,7 @@
       if (result.process) {
         renderHostStatus(result.process);
       }
+      succeeded = true;
 
     } catch (error) {
       console.error(error);
@@ -3072,6 +3284,7 @@
       hostActionBusy = false;
       await refreshHostPanel();
     }
+    return succeeded;
   }
 
   $("btnStartHost").addEventListener("click", () => {

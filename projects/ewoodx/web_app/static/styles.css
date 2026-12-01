@@ -372,16 +372,71 @@ button:disabled {
   padding: 12px 20px;
   display: grid;
   grid-template-columns: 1fr 1.08fr 1.45fr 1fr;
-  grid-template-rows: 40px minmax(78px, auto);
+  grid-template-rows: 36px 44px minmax(78px, auto);
   align-items: stretch;
   gap: 12px;
+}
+
+/* Operator System controls — use existing Host and Design-client endpoints. */
+.operator-system-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(275px, 1.4fr) minmax(170px, 2.4fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+.operator-system-heading,
+.operator-system-buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.operator-system-buttons .operator-sensing-btn {
+  flex: 1;
+  padding: 6px 12px;
+}
+.operator-mode-label {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--neutral);
+  margin-left: auto;
+}
+.operator-mode-select {
+  width: 110px;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+}
+@media (max-width: 1100px) {
+  .operator-system-row {
+    grid-template-columns: minmax(125px, 1fr) minmax(250px, 2fr);
+  }
+  .operator-system-row .operator-sensing-meta {
+    display: none;
+  }
+}
+@media (max-width: 768px) {
+  .operator-system-row {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+  }
+  .operator-sensing-heading {
+    flex-wrap: wrap;
+  }
+  .operator-mode-label {
+    margin-left: 0;
+  }
 }
 
 /* Operator sensing controls — separate from the existing Design console. */
 .operator-sensing-row {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(140px, 0.9fr) minmax(370px, 2fr) minmax(180px, 1.4fr);
+  grid-template-columns: minmax(320px, 1.35fr) minmax(370px, 2fr) minmax(140px, 1fr);
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -425,15 +480,15 @@ button:disabled {
 }
 @media (max-width: 1100px) {
   .operator-sensing-row {
-    grid-template-columns: 130px 1fr;
-    grid-template-rows: auto auto;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
   }
   .operator-sensing-meta {
-    grid-column: 1 / -1;
+    grid-column: auto;
     text-align: left;
   }
   .kiosk-console {
-    grid-template-rows: auto minmax(78px, auto);
+    grid-template-rows: auto auto minmax(78px, auto);
   }
 }
 @media (max-width: 768px) {
