@@ -23,6 +23,9 @@ CIRCULOOS publication is not enabled here.
 from pathlib import Path
 import sys
 import argparse
+import json
+import threading
+import time
 
 
 PROJECT_ROOT = Path(
@@ -72,6 +75,76 @@ ENABLE_HANDDRAW = False
 ENABLE_STREAMING = True
 ENABLE_PREVIEW = True
 ENABLE_SYNCHRONIZATION = False
+WEB_STATUS_MARKER = "[eWoodX][SENSING_STATUS] "
+
+
+def _publish_web_operational_status(composer, stop_event):
+    """
+    Publish composer-owned status to stdout for the
+    existing web process manager.
+
+    This is in-memory transport.
+
+    It is disabled by default and does not change
+    the sensing workflow.
+    """
+
+    previous = None
+    last_sent = 0.0
+
+    while not stop_event.wait(0.75):
+
+        try:
+
+            status = composer.get_status()
+
+            payload = {
+                key: status.get(key)
+                for key in (
+                    "running",
+                    "paused",
+                    "sensing_mode",
+                    "capture_state",
+                    "has_valid_measurement",
+                    "has_valid_candidate",
+                    "snapshot_pending_retry",
+                    "last_finalized_entity_id",
+                    "last_saved_snapshot_sequence",
+                    "last_error",
+                )
+            }
+
+            encoded = json.dumps(
+                payload,
+                separators=(",", ":"),
+            )
+
+        except Exception:
+
+            # Status transport must never interrupt
+            # camera acquisition or sensing operations.
+            continue
+
+        now = time.monotonic()
+
+        if (
+            encoded != previous
+            or now - last_sent >= 5.0
+        ):
+
+            payload["reported_at"] = time.time()
+
+            print(
+                WEB_STATUS_MARKER
+                + json.dumps(
+                    payload,
+                    separators=(",", ":"),
+                ),
+                flush=True,
+            )
+
+            previous = encoded
+            last_sent = now
 
 
 class EWoodXSensingEntrypointStream:
@@ -98,6 +171,7 @@ class EWoodXSensingEntrypointStream:
         web_preview_path: Path | None = None,
         web_preview_fps: float = 5.0,
         sensing_mode: str = "continuous",
+        enable_web_status: bool = False,
         ) -> None:
 
         if (
@@ -139,6 +213,7 @@ class EWoodXSensingEntrypointStream:
 
         # New composer configuration.
         self.segmentation_mode = segmentation_mode
+        self.enable_web_status = bool(enable_web_status)
         self.sensing_mode = str(
             sensing_mode
         ).strip().lower()
@@ -923,7 +998,31 @@ class EWoodXSensingEntrypointStream:
                 ),
             )
 
-            composer.run()
+            status_stop = threading.Event()
+            status_thread = None
+
+            if self.enable_web_status:
+
+                status_thread = threading.Thread(
+                    target=_publish_web_operational_status,
+                    args=(composer, status_stop),
+                    daemon=True,
+                    name="ewoodx_sensing_web_status",
+                )
+
+                status_thread.start()
+
+            try:
+
+                composer.run()
+
+            finally:
+
+                status_stop.set()
+
+                if status_thread is not None:
+
+                    status_thread.join(timeout=1.5)
 
         finally:
 
@@ -1124,6 +1223,15 @@ def parse_arguments(
         ),
     )
 
+    parser.add_argument(
+        "--enable-web-status",
+        action="store_true",
+        help=(
+            "Expose composer status in stdout "
+            "for the web app (disabled by default)."
+        ),
+    )
+
     parser.set_defaults(
         enable_handdraw=ENABLE_HANDDRAW,
         enable_streaming=ENABLE_STREAMING,
@@ -1238,6 +1346,7 @@ def main(
         equipment=args.equipment,
         segmentation_mode=args.segmentation_mode,
         sensing_mode=args.sensing_mode,
+        enable_web_status=args.enable_web_status,
 
         enable_handdraw=args.enable_handdraw,
         enable_streaming=args.enable_streaming,
