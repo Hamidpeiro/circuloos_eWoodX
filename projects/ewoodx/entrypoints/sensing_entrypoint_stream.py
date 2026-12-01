@@ -97,6 +97,7 @@ class EWoodXSensingEntrypointStream:
         enable_synchronization: bool = ENABLE_SYNCHRONIZATION,
         web_preview_path: Path | None = None,
         web_preview_fps: float = 5.0,
+        sensing_mode: str = "continuous",
         ) -> None:
 
         if (
@@ -138,6 +139,18 @@ class EWoodXSensingEntrypointStream:
 
         # New composer configuration.
         self.segmentation_mode = segmentation_mode
+        self.sensing_mode = str(
+            sensing_mode
+        ).strip().lower()
+
+        if self.sensing_mode not in (
+            "continuous",
+            "snapshot",
+        ):
+            raise ValueError(
+                "sensing_mode must be "
+                "'continuous' or 'snapshot'."
+            )
         self.enable_handdraw = bool(enable_handdraw)
         self.enable_streaming = bool(enable_streaming)
         self.enable_preview = bool(enable_preview)
@@ -849,6 +862,11 @@ class EWoodXSensingEntrypointStream:
             f"{self.enable_synchronization}"
         )
 
+        print(
+            f"  Sensing mode: "
+            f"{self.sensing_mode}"
+        )
+
         # ---------------------------------------------------------
         # Optional browser-preview publisher
         # ---------------------------------------------------------
@@ -886,6 +904,7 @@ class EWoodXSensingEntrypointStream:
                 entity_manager=entity_manager,
                 equipment=equipment,
                 segmentation_mode=segmentation_mode,
+                sensing_mode=self.sensing_mode,
                 intrinsic_file=self.intrinsic_file,
                 enable_handdraw=self.enable_handdraw,
                 enable_streaming=self.enable_streaming,
@@ -994,6 +1013,22 @@ def parse_arguments(
             "multi",
         ],
         default=None,
+    )
+
+    parser.add_argument(
+        "--sensing-mode",
+        choices=[
+            "continuous",
+            "snapshot",
+        ],
+        default="continuous",
+        help=(
+            "Measurement acceptance mode. "
+            "'continuous' updates runtime JSON "
+            "and streaming for every valid frame; "
+            "'snapshot' commits measurements "
+            "only when capture_snapshot is requested."
+        ),
     )
 
     # ---------------------------------------------------------
@@ -1202,6 +1237,7 @@ def main(
     entrypoint = EWoodXSensingEntrypointStream(
         equipment=args.equipment,
         segmentation_mode=args.segmentation_mode,
+        sensing_mode=args.sensing_mode,
 
         enable_handdraw=args.enable_handdraw,
         enable_streaming=args.enable_streaming,

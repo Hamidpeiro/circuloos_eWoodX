@@ -108,9 +108,23 @@ class EWoodXSensingComposer:
         on_entity_finalized: Callable | None = None,
         enable_synchronization: bool = cfg.ENABLE_SYNCHRONIZATION,
         on_preview_frame: Callable | None = None,
+        sensing_mode: str = "continuous",
     ) -> None:
 
         self.entity_manager = entity_manager
+
+        self.sensing_mode = str(
+            sensing_mode
+        ).strip().lower()
+
+        if self.sensing_mode not in (
+            "continuous",
+            "snapshot",
+        ):
+            raise ValueError(
+                "sensing_mode must be "
+                "'continuous' or 'snapshot'."
+            )
 
         self.equipment = equipment.strip().lower()
         self.segmentation_mode = (
@@ -196,6 +210,20 @@ class EWoodXSensingComposer:
         self.active_entity_id = None
         self.active_runtime_path = None
         self.latest_valid_result = None
+
+        # Latest processed candidate for Snapshot mode.
+        # This is not yet a committed capture.
+        self.latest_valid_candidate = None
+        self.latest_valid_candidate_sequence = -1
+
+        # Exact selected result retained until Capture succeeds.
+        # Also allows retrying a failed Capture without replacing
+        # the selected measurement with a newer camera frame.
+        self.pending_snapshot_result = None
+        self.pending_snapshot_sequence = -1
+
+        # Prevent capturing the exact same processed frame twice.
+        self.last_saved_snapshot_sequence = -1
 
         # Used to retry artifact writes after
         # EntityManager has registered an entity.
@@ -1455,7 +1483,11 @@ class EWoodXSensingComposer:
 
         return entity_id
 
-    def _accept_valid_result(self, result):
+    def _accept_valid_result(
+        self,
+        result,
+        publish: bool = True,
+    ):
         """Update the active capture and live outputs."""
 
         if self.capture_state == "FINALIZING":
@@ -1485,7 +1517,7 @@ class EWoodXSensingComposer:
 
         self.latest_valid_result = snapshot
 
-        if self.stream_service is not None:
+        if publish and self.stream_service is not None:
 
             try:
                 self.stream_service.publish_measurement(
@@ -1499,6 +1531,157 @@ class EWoodXSensingComposer:
                     "[eWoodX] Measurement stream error:",
                     exc,
                 )
+
+    def capture_snapshot(self):
+        """
+        Accept and persist the latest valid processed frame.
+
+        Snapshot mode:
+          - Does not acquire another camera frame.
+          - Freezes the selected processed result.
+          - Writes its runtime measurement.
+          - Saves the persistent entity.
+          - Publishes the accepted measurement after saving.
+          - Leaves camera acquisition running.
+
+        On failure, retains the exact selected result and
+        existing finalization state for retry.
+        """
+
+        if self.sensing_mode != "snapshot":
+            raise RuntimeError(
+                "capture_snapshot is available "
+                "only in snapshot mode."
+            )
+
+        # -----------------------------------------------------
+        # Select a frame only if there is no pending retry.
+        # -----------------------------------------------------
+
+        if self.pending_snapshot_result is None:
+
+            if self.latest_valid_candidate is None:
+                raise RuntimeError(
+                    "No valid measurement available "
+                    "for snapshot capture."
+                )
+
+            if (
+                self.latest_valid_candidate_sequence
+                <= self.last_saved_snapshot_sequence
+            ):
+                raise RuntimeError(
+                    "Waiting for a newer valid measurement."
+                )
+
+            candidate = self.latest_valid_candidate
+
+            frozen = {}
+
+            for key, value in candidate.items():
+
+                frozen[key] = (
+                    value.copy()
+                    if isinstance(value, np.ndarray)
+                    else copy.deepcopy(value)
+                )
+
+            self.pending_snapshot_result = frozen
+
+            self.pending_snapshot_sequence = (
+                self.latest_valid_candidate_sequence
+            )
+
+        # -----------------------------------------------------
+        # Reuse the existing capture acceptance mechanism.
+        #
+        # If finalization previously failed, the composer
+        # already holds the frozen finalization result.
+        # Do not replace it.
+        # -----------------------------------------------------
+
+        if self.capture_state != "FINALIZING":
+
+            self._accept_valid_result(
+                self.pending_snapshot_result,
+                publish=False,
+            )
+
+        accepted = (
+            self.frozen_finalization_result
+            if self.frozen_finalization_result is not None
+            else self.latest_valid_result
+        )
+
+        if accepted is None:
+            raise RuntimeError(
+                "Snapshot acceptance did not produce "
+                "a valid capture."
+            )
+
+        measurement = copy.deepcopy(
+            accepted["measurement"]
+        )
+
+        selected_sequence = (
+            self.pending_snapshot_sequence
+        )
+
+        # -----------------------------------------------------
+        # Reuse existing entity persistence and retry logic.
+        #
+        # If this raises, pending_snapshot_result remains
+        # available. The next Capture retries the same result.
+        # -----------------------------------------------------
+
+        finalized = self.finalize()
+
+        # Local entity persistence succeeded.
+        self.last_saved_snapshot_sequence = (
+            selected_sequence
+        )
+
+        self.pending_snapshot_result = None
+        self.pending_snapshot_sequence = -1
+
+        # -----------------------------------------------------
+        # Publish only after successful local persistence.
+        # Publication failure does not invalidate a saved
+        # local entity.
+        # -----------------------------------------------------
+
+        stream_queued = False
+
+        if self.stream_service is not None:
+
+            try:
+
+                self.stream_service.publish_measurement(
+                    measurement=measurement,
+                    frame_id=selected_sequence,
+                    valid=True,
+                )
+
+                stream_queued = True
+
+            except Exception as exc:
+
+                self.last_error = str(exc)
+
+                print(
+                    "[eWoodX] Snapshot stream error:",
+                    exc,
+                )
+
+        return {
+            "snapshot_saved": True,
+            "entity_id": finalized["entity_id"],
+            "entity_path": finalized["entity_path"],
+            "measurement_path": finalized["measurement_path"],
+            "frame_sequence": selected_sequence,
+            "stream_queued": stream_queued,
+            "sensing_continues": self.running and not self.paused,
+        }
 
     # =========================================================
     # FINAL ENTITY PERSISTENCE
@@ -1662,6 +1845,8 @@ class EWoodXSensingComposer:
 
             "has_valid_measurement": (
                 self.latest_valid_result is not None
+                if self.sensing_mode == "continuous"
+                else self.latest_valid_candidate is not None
             ),
 
             "manual_thickness_mm": (
@@ -1671,6 +1856,24 @@ class EWoodXSensingComposer:
             "frame_sequence": self.frame_sequence,
 
             "last_error": self.last_error,
+
+            "sensing_mode": self.sensing_mode,
+
+            "has_valid_candidate": (
+                self.latest_valid_candidate is not None
+            ),
+
+            "candidate_frame_sequence": (
+                self.latest_valid_candidate_sequence
+            ),
+
+            "snapshot_pending_retry": (
+                self.pending_snapshot_result is not None
+            ),
+
+            "last_saved_snapshot_sequence": (
+                self.last_saved_snapshot_sequence
+            ),
 
             # -------------------------------------------------
             # Synchronization
@@ -1705,6 +1908,9 @@ class EWoodXSensingComposer:
 
         if command == "save":
             return self.finalize()
+
+        if command == "capture_snapshot":
+            return self.capture_snapshot()
 
         if command == "set_thickness":
 
@@ -1755,8 +1961,8 @@ class EWoodXSensingComposer:
 
             try:
                 command = input(
-                    "[eWoodX] S=save, T=thickness, "
-                    "P=pause/resume, Q=quit: "
+                    "[eWoodX] S=save, C=capture snapshot, "
+                    "T=thickness, P=pause/resume, Q=quit: "
                 ).strip().lower()
 
             except (EOFError, OSError):
@@ -1766,6 +1972,12 @@ class EWoodXSensingComposer:
 
                 self.command_queue.put(
                     ("save", {})
+                )
+
+            elif command == "c":
+
+                self.command_queue.put(
+                    ("capture_snapshot", {})
                 )
 
             elif command == "q":
@@ -2169,13 +2381,35 @@ class EWoodXSensingComposer:
 
                     if result["valid"]:
 
-                        # During a failed final save,
-                        # do not overwrite the frozen
-                        # measurement being recovered.
-                        if self.capture_state != "FINALIZING":
+                        if self.sensing_mode == "continuous":
 
-                            self._accept_valid_result(
-                                result
+                            # Preserve existing continuous
+                            # acquisition and publication.
+                            #
+                            # Do not overwrite a frozen
+                            # result during failed finalization.
+                            if self.capture_state != "FINALIZING":
+
+                                self._accept_valid_result(
+                                    result
+                                )
+
+                        else:
+
+                            # Snapshot mode:
+                            # Keep the latest valid processed
+                            # result in memory only.
+                            #
+                            # No entity ID allocation.
+                            # No runtime JSON write.
+                            # No measurement publication.
+                            #
+                            # Capture explicitly accepts and
+                            # persists the chosen result.
+                            self.latest_valid_candidate = result
+
+                            self.latest_valid_candidate_sequence = (
+                                self.frame_sequence
                             )
 
                     # -------------------------------------------------
