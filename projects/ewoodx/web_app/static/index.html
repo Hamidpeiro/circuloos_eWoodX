@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=19" />
 
 </head>
 <body>
@@ -188,90 +188,84 @@
       </footer>
     </section>
 
-    <!-- MAIN OPERATOR CONSOLE — sensing controls reuse sensing_panel.js. -->
-    <section class="kiosk-console">
-      <div class="operator-system-row" aria-label="System controls">
-        <div class="operator-system-heading">
-          <span class="operator-sensing-title" data-i18n="operator_system">System</span>
+    <!-- ONE-ROW OPERATOR CONSOLE: System | Sensing | Physical Projector | Design -->
+    <section class="kiosk-console" aria-label="Main operator controls">
+      <div class="operator-group operator-group-system">
+        <div class="operator-group-heading">
+          <span data-i18n="operator_system">System</span>
           <span class="operator-sensing-status" id="operatorSystemStatus" role="status" aria-live="polite">Stopped</span>
         </div>
-        <div class="operator-system-buttons">
-          <button type="button" class="btn-primary operator-sensing-btn"
-                  id="btnOperatorSystemStart" disabled>
-            <span data-i18n="system_start">System Start</span>
-          </button>
-          <button type="button" class="btn-ghost operator-sensing-btn"
-                  id="btnOperatorSystemStop" disabled>
-            <span data-i18n="system_stop">System Stop</span>
-          </button>
-        </div>
-        <div class="operator-sensing-meta" id="operatorSystemMeta">Stream Host · Design Client</div>
+        <button type="button" class="btn-primary operator-main-toggle" id="btnOperatorSystemToggle" disabled>
+          <span data-i18n="system_start">System Start</span>
+        </button>
+        <span class="operator-group-meta" id="operatorSystemMeta">Stream Host · Design Client</span>
       </div>
-      <div class="operator-sensing-row" aria-label="Sensing controls">
-        <div class="operator-sensing-heading">
-          <span class="operator-sensing-title" data-i18n="operator_sensing">Sensing</span>
+
+      <div class="operator-group operator-group-sensing">
+        <div class="operator-group-heading">
+          <span data-i18n="operator_sensing">Sensing</span>
           <span class="operator-sensing-status" id="operatorSensingStatus" role="status" aria-live="polite">Stopped</span>
           <label class="operator-mode-label" for="operatorSensingMode" data-i18n="scan_mode_label">Mode</label>
-          <select class="operator-mode-select" id="operatorSensingMode"
-                  aria-label="Sensing mode" disabled>
+          <select class="operator-mode-select" id="operatorSensingMode" aria-label="Sensing mode" disabled>
             <option value="continuous">Continuous</option>
             <option value="snapshot">Snapshot</option>
           </select>
         </div>
-        <div class="operator-sensing-buttons">
-          <button type="button" class="btn-primary operator-sensing-btn"
-                  id="btnOperatorSensingToggle" disabled>
+        <div class="operator-group-actions operator-sensing-buttons">
+          <button type="button" class="btn-primary operator-sensing-btn" id="btnOperatorSensingToggle" disabled>
             <span data-i18n="scan_start">Start Scan</span>
           </button>
-          <button type="button" class="btn-secondary operator-sensing-btn"
-                  id="btnOperatorCapture" disabled>
+          <button type="button" class="btn-secondary operator-sensing-btn" id="btnOperatorCapture" disabled>
             <span data-i18n="scan_capture">Capture</span>
           </button>
-          <button type="button" class="btn-ghost operator-sensing-btn"
-                  id="btnOperatorPause" disabled>
+          <button type="button" class="btn-ghost operator-sensing-btn" id="btnOperatorPause" disabled>
             <span data-i18n="scan_pause">Pause</span>
           </button>
         </div>
-        <div class="operator-sensing-meta" id="operatorSensingMeta">—</div>
-      </div>
-      <!-- Existing Design console: scan/re-scan, upload, progressive steps and send. -->
-      <!-- 1. SCAN (Next board) + RE-SCAN (Same bumped/moved board -> rigid re-anchor & re-project) -->
-      <div class="cmd-col">
-        <div class="cmd-pair">
-          <button class="btn-secondary cmd-btn" id="btnScan">
-            <svg class="ico ico-lg" width="22" height="22" viewBox="0 0 24 24">
-              <path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/>
-              <rect x="8" y="8" width="8" height="8"/>
-            </svg>
-            <span data-i18n="scan">Escanear</span>
-          </button>
-          <button class="btn-secondary cmd-icon-btn" id="btnRescan" aria-label="Re-scan moved piece" title="Re-escanear pieza movida (R)">
-            <svg class="ico" width="20" height="20" viewBox="0 0 24 24">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
-              <polyline points="21 3 21 9 15 9"/>
-              <rect x="9" y="9" width="6" height="6"/>
-            </svg>
-          </button>
-        </div>
-        <div class="cmd-meta">
-          <span class="val" id="boardDimsLabel">1200 × 800 mm</span>
-          <span id="boardAngleLabel">0.0° · 22 mm</span>
-        </div>
+        <span class="operator-group-meta" id="operatorSensingMeta">—</span>
       </div>
 
-      <!-- 2. UPLOAD DRAWING (DXF 1:1 · PDF · Image) -->
-      <div class="cmd-col">
-        <button class="btn-secondary cmd-btn" id="btnUploadDrawing">
-          <svg class="ico ico-lg" width="22" height="22" viewBox="0 0 24 24">
-            <path d="M12 16V4"/>
-            <path d="M7 9l5-5 5 5"/>
-            <path d="M4 20h16"/>
-          </svg>
-          <span data-i18n="upload">Subir</span>
+      <div class="operator-group operator-group-projector">
+        <div class="operator-group-heading">
+          <span data-i18n="operator_physical_projector">Physical Projector</span>
+          <span class="operator-sensing-status" id="operatorProjectorStatus" role="status" aria-live="polite">Stopped</span>
+        </div>
+        <button type="button" class="btn-primary operator-main-toggle" id="btnOperatorProjectorToggle" disabled>
+          <span data-i18n="projector_start">Start Projector</span>
         </button>
-        <input type="file" id="designFileInput" accept=".dxf,.pdf,.png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff" class="hidden" />
-        <div class="cmd-meta">
-          <span class="val" id="designNameLabel">—</span>
+        <span class="operator-group-meta" id="operatorProjectorMeta">OpenCV physical output</span>
+      </div>
+
+      <div class="operator-group operator-group-design">
+        <div class="operator-group-heading">
+          <span data-i18n="operator_design">Design</span>
+          <span class="operator-sensing-status" id="designNameLabel">—</span>
+        </div>
+        <div class="operator-group-actions operator-design-actions">
+          <button type="button" class="btn-secondary cmd-btn" id="btnUploadDrawing">
+            <svg class="ico ico-lg" width="20" height="20" viewBox="0 0 24 24">
+              <path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/>
+            </svg>
+            <span data-i18n="upload">Upload</span>
+          </button>
+          <div class="stepper">
+            <button type="button" class="btn-secondary cmd-btn" id="btnPrevTile">
+              <svg class="ico" width="18" height="18" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+              <span data-i18n="back">Back</span>
+            </button>
+            <div class="stepper-center" id="stepperCenter">
+              <span class="stepper-num" id="tileCounter">#1</span>
+              <span class="stepper-pct" id="stepperPct">0%</span>
+            </div>
+            <button type="button" class="btn-secondary cmd-btn" id="btnNextTile">
+              <span data-i18n="next">Next</span>
+              <svg class="ico" width="18" height="18" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="operator-group-meta operator-design-meta">
+          <span id="progressiveMetaLabel">0 done</span>
+          <span id="fiducialsMetaLabel">M1-A · M1-B</span>
           <div class="sample-links">
             <button class="mini-link" id="btnSampleDxf" title="Demo DXF 1:1">DXF</button>
             <button class="mini-link" id="btnSampleAsm" title="Demo Assembly DXF 1:1">ASM</button>
@@ -280,44 +274,17 @@
             <span class="scale-badge" id="designScaleBadge">1:1</span>
           </div>
         </div>
+        <input type="file" id="designFileInput" accept=".dxf,.pdf,.png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff" class="hidden" />
       </div>
 
-      <!-- 3. BACK / PROGRESS / NEXT (Commits stamped region & advances to uncovered area) -->
-      <div class="cmd-col">
-        <div class="stepper">
-          <button class="btn-secondary cmd-btn" id="btnPrevTile">
-            <svg class="ico" width="18" height="18" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
-            <span data-i18n="back">Atrás</span>
-          </button>
-          <div class="stepper-center" id="stepperCenter">
-            <span class="stepper-num" id="tileCounter">#1</span>
-            <span class="stepper-pct" id="stepperPct">0%</span>
-          </div>
-          <button class="btn-secondary cmd-btn" id="btnNextTile">
-            <span data-i18n="next">Siguiente</span>
-            <svg class="ico" width="18" height="18" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-          </button>
-        </div>
-        <div class="cmd-meta">
-          <span id="progressiveMetaLabel">0 hechas</span>
-          <span id="fiducialsMetaLabel">M1-A · M1-B</span>
-        </div>
-      </div>
-
-      <!-- 4. SEND DRAWING + BLACKOUT -->
-      <div class="cmd-send-col">
-        <button class="btn-primary cmd-btn btn-send" id="btnSendDrawing">
-          <svg class="ico ico-lg" width="22" height="22" viewBox="0 0 24 24">
-            <polygon points="5,4 20,12 5,20"/>
-          </svg>
-          <span data-i18n="send">Enviar</span>
-        </button>
-        <button class="btn-danger-ghost" id="btnBlankProjector" aria-label="Blackout" title="Blackout (B)">
-          <svg class="ico" width="20" height="20" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="9"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
+      <!-- Offline Design tools retained in the DOM for development, inaccessible to operators. -->
+      <div class="hidden" aria-hidden="true">
+        <button type="button" id="btnScan" disabled>Offline Scan</button>
+        <button type="button" id="btnRescan" disabled>Offline Re-scan</button>
+        <span id="boardDimsLabel">—</span>
+        <span id="boardAngleLabel">—</span>
+        <button type="button" id="btnSendDrawing" disabled>Send</button>
+        <button type="button" id="btnBlankProjector" disabled>Blackout</button>
       </div>
     </section>
   </main>
@@ -1253,7 +1220,7 @@
 
   <script src="/static/sensing_panel.js?v=18"></script>
   <script src="/static/sensing_viewer.js?v=15"></script>
-  <script src="/static/projector_panel.js?v=16"></script>
-  <script src="/static/app.js?v=17"></script>
+  <script src="/static/projector_panel.js?v=17"></script>
+  <script src="/static/app.js?v=18"></script>
 </body>
 </html>

@@ -9,6 +9,10 @@
       scan: "Scan",
       operator_sensing: "Sensing",
       operator_system: "System",
+      operator_design: "Design",
+      operator_physical_projector: "Physical Projector",
+      projector_start: "Start Projector",
+      projector_stop: "Stop Projector",
       system_start: "System Start",
       system_stop: "System Stop",
       system_ready: "Ready",
@@ -131,6 +135,10 @@
       scan: "Escanear",
       operator_sensing: "Captura",
       operator_system: "Sistema",
+      operator_design: "Diseño",
+      operator_physical_projector: "Proyector físico",
+      projector_start: "Iniciar proyector",
+      projector_stop: "Detener proyector",
       system_start: "Iniciar sistema",
       system_stop: "Detener sistema",
       system_ready: "Listo",
@@ -253,6 +261,10 @@
       scan: "Scannen",
       operator_sensing: "Scannen",
       operator_system: "Systeem",
+      operator_design: "Ontwerp",
+      operator_physical_projector: "Fysieke projector",
+      projector_start: "Projector starten",
+      projector_stop: "Projector stoppen",
       system_start: "Systeem starten",
       system_stop: "Systeem stoppen",
       system_ready: "Gereed",
@@ -397,6 +409,7 @@
     }
     renderOperatorSensing();
     renderOperatorSystem();
+    renderOperatorProjector();
   }
 
   // -------------------------------------------------------------------
@@ -2820,12 +2833,8 @@
     } else if (ev.key === "ArrowLeft") {
       ev.preventDefault();
       $("btnPrevTile").click();
-    } else if (ev.key.toLowerCase() === "b") {
-      $("btnBlankProjector").click();
     } else if (ev.key.toLowerCase() === "l") {
       $("btnToggleLock").click();
-    } else if (ev.key.toLowerCase() === "r") {
-      $("btnRescan").click();
     } else if (ev.key === "Escape") {
       $("settingsDrawer").classList.add("hidden");
       $("scaleModal").classList.add("hidden");
@@ -2961,9 +2970,10 @@
     const designConnected = !!state?.stream?.connected;
     const fullyReady = hostReady && designConnected;
 
-    $("btnOperatorSystemStart").disabled = operatorSystemBusy || fullyReady ||
-      !["Stopped", "Starting", "Ready"].includes(hostProcessState);
-    $("btnOperatorSystemStop").disabled = operatorSystemBusy || (!hostRunning && !designConnected);
+    const button = $("btnOperatorSystemToggle");
+    button.querySelector("span").textContent = t(fullyReady ? "system_stop" : "system_start");
+    button.disabled = operatorSystemBusy ||
+      !["Stopped", "Ready"].includes(hostProcessState);
 
     $("operatorSystemStatus").textContent = operatorSystemBusy
       ? t("system_busy")
@@ -2976,11 +2986,51 @@
         (designConnected ? "Connected" : "Disconnected");
   }
 
+  // Physical Projector toggle reuses the same startup configuration as Settings.
+  let operatorProjectorBusy = false;
+
+  function renderOperatorProjector() {
+    const controller = window.eWoodXProjectorPanel;
+    const projector = controller?.getProjectorState?.() || null;
+    const status = projector?.process_state || "Unavailable";
+    const running = ["Starting", "Ready"].includes(status);
+    const button = $("btnOperatorProjectorToggle");
+    if (!button) return;
+    button.querySelector("span").textContent = t(running ? "projector_stop" : "projector_start");
+    button.disabled = operatorProjectorBusy || !!projector?.busy ||
+      !["Stopped", "Starting", "Ready"].includes(status);
+    $("operatorProjectorStatus").textContent = status;
+    $("operatorProjectorMeta").textContent = status === "Ready"
+      ? "Physical output active"
+      : status === "Stopped" ? "Physical output stopped" : "Physical output: " + status;
+  }
+
+  $("btnOperatorProjectorToggle").addEventListener("click", async () => {
+    if (operatorProjectorBusy) return;
+    const controller = window.eWoodXProjectorPanel;
+    const projector = controller?.getProjectorState?.();
+    if (!projector) return;
+    operatorProjectorBusy = true;
+    renderOperatorProjector();
+    try {
+      if (["Starting", "Ready"].includes(projector.process_state)) {
+        await controller.stopProjector();
+      } else if (projector.process_state === "Stopped") {
+        await controller.startProjector();
+      }
+      await refreshHostStatus();
+    } finally {
+      operatorProjectorBusy = false;
+      renderOperatorProjector();
+    }
+  });
+
   async function getFreshSystemProcesses() {
     const data = await api("/api/system/status");
     renderHostStatus(data.processes?.stream_host);
     window.eWoodXSensingPanel?.updateSystemStatus(data);
     window.eWoodXProjectorPanel?.updateSystemStatus(data);
+    renderOperatorProjector();
     return data.processes || {};
   }
 
@@ -3099,8 +3149,10 @@
     }
   }
 
-  $("btnOperatorSystemStart").addEventListener("click", runOperatorSystemStart);
-  $("btnOperatorSystemStop").addEventListener("click", runOperatorSystemStop);
+  $("btnOperatorSystemToggle").addEventListener("click", () => {
+    const ready = hostProcessState === "Ready" && !!state?.stream?.connected;
+    return ready ? runOperatorSystemStop() : runOperatorSystemStart();
+  });
 
   // -------------------------------------------------------------------
   // Stream Host — Python-managed Process Controls
@@ -3182,6 +3234,7 @@
       window.eWoodXSensingViewer?.updateSystemStatus(data);
 
       window.eWoodXProjectorPanel?.updateSystemStatus(data);
+      renderOperatorProjector();
 
     } catch (error) {
       console.warn("Stream Host status unavailable:", error);
@@ -3190,6 +3243,7 @@
       renderOperatorSensing();
       window.eWoodXSensingViewer?.updateSystemStatus(null);
       window.eWoodXProjectorPanel?.updateSystemStatus(null);
+      renderOperatorProjector();
 
     } finally {
       hostRefreshBusy = false;

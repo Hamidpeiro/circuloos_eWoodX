@@ -277,9 +277,10 @@
     payload = null
   ) {
     if (actionBusy) {
-      return;
+      return false;
     }
 
+    let succeeded = false;
     actionBusy = true;
 
     renderStatus({
@@ -316,6 +317,7 @@
           ? "Projector start requested."
           : "Projector stopped."
       );
+      succeeded = true;
 
     } catch (error) {
       message(error.message, true);
@@ -335,6 +337,7 @@
 
       await refreshOutput();
     }
+    return succeeded;
   }
 
   $("btnLockProjectorConfig").addEventListener("click", () => {
@@ -350,28 +353,33 @@
     }
   });
 
-  $("btnStartProjector").addEventListener(
-    "click",
-    () => {
-      try {
-        const config = getConfiguration();
-
-        runAction(
-          "start",
-          config
-        );
-      } catch (error) {
-        message(error.message, true);
-      }
+  async function startProjector() {
+    if (actionBusy || projectorState !== "Stopped") return false;
+    try {
+      return await runAction("start", getConfiguration());
+    } catch (error) {
+      message(error.message, true);
+      return false;
     }
-  );
+  }
 
-  $("btnStopProjector").addEventListener(
-    "click",
-    () => {
-      runAction("stop");
+  function stopProjector() {
+    if (actionBusy || !["Starting", "Ready"].includes(projectorState)) {
+      return Promise.resolve(false);
     }
-  );
+    return runAction("stop");
+  }
+
+  function getProjectorState() {
+    return {
+      process_state: projectorState,
+      busy: actionBusy,
+      configuration_locked: configLocked,
+    };
+  }
+
+  $("btnStartProjector").addEventListener("click", startProjector);
+  $("btnStopProjector").addEventListener("click", stopProjector);
 
   $("btnRefreshProjectorLog").addEventListener(
     "click",
@@ -380,6 +388,9 @@
 
   window.eWoodXProjectorPanel = {
     updateSystemStatus,
+    startProjector,
+    stopProjector,
+    getProjectorState,
   };
 
   restoreConfiguration();
