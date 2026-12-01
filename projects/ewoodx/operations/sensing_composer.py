@@ -1907,6 +1907,13 @@ class EWoodXSensingComposer:
         parameters = parameters or {}
 
         if command == "save":
+
+            if self.sensing_mode != "continuous":
+                raise RuntimeError(
+                    "Save is only available in continuous mode. "
+                    "Use capture_snapshot in snapshot mode."
+                )
+
             return self.finalize()
 
         if command == "capture_snapshot":
