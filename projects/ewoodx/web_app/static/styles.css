@@ -1823,3 +1823,142 @@ body:has(#projectorStatusDot:is(.starting, .stopping)) .kiosk-console #operatorP
   --operator-status-dot: #c78200;
   --operator-status-text: #8a5800;
 }
+
+/* ============================================================
+   eWoodX Main Operator Console — Shared Sensing Thickness
+   ------------------------------------------------------------
+   Compact second row below Sensing actions. Retains the existing
+   horizontal console, status indicators and other operator controls.
+   ============================================================ */
+
+.kiosk-console {
+  grid-template-rows: minmax(126px, auto);
+}
+
+.operator-group-sensing {
+  gap: 6px;
+}
+
+.operator-sensing-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.operator-thickness-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+
+.operator-thickness-controls label,
+.operator-thickness-feedback {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 400;
+  color: var(--neutral);
+  white-space: nowrap;
+}
+
+.operator-thickness-controls label {
+  flex: 0 0 auto;
+}
+
+.operator-thickness-feedback {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.operator-thickness-feedback.thickness-error {
+  color: var(--cut);
+}
+
+#operatorSensingThickness {
+  flex: 0 0 74px;
+  width: 74px;
+  min-width: 0;
+  padding: 4px 5px;
+  height: 28px;
+  font-size: 0.76rem;
+}
+
+#operatorSensingThickness:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#btnOperatorSetThickness {
+  flex: 0 0 auto;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+#btnOperatorSetThickness .ico {
+  width: 16px;
+  height: 16px;
+}
+
+/* ============================================================
+   eWoodX Main Operator Console — Shared Row Alignment
+   ============================================================ */
+
+.kiosk-console {
+  grid-template-rows: auto auto auto auto;
+  row-gap: 4px;
+}
+
+.kiosk-console > .operator-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  grid-row: 1 / span 4;
+  row-gap: 4px;
+  justify-content: stretch;
+}
+
+/* Row 1 — Section heading and status */
+
+.operator-group > .operator-group-heading {
+  grid-row: 1;
+}
+
+/* Row 2 — Main operator buttons */
+
+.operator-group > .operator-main-toggle,
+.operator-group > .operator-group-actions {
+  grid-row: 2;
+  align-self: stretch;
+}
+
+/* Rows 2 and 3 — Sensing buttons and thickness */
+
+.operator-sensing-runtime {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  grid-row: 2 / span 2;
+  row-gap: 4px;
+}
+
+.operator-sensing-runtime > .operator-sensing-buttons {
+  grid-row: 1;
+}
+
+.operator-sensing-runtime > .operator-thickness-controls {
+  grid-row: 2;
+}
+
+/* Row 4 — Section metadata */
+
+.operator-group > .operator-group-meta {
+  grid-row: 4;
+  align-self: end;
+}

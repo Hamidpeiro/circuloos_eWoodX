@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
   <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
 
 </head>
@@ -224,16 +224,29 @@
             <option value="snapshot">Snapshot</option>
           </select>
         </div>
-        <div class="operator-group-actions operator-sensing-buttons">
-          <button type="button" class="btn-primary operator-sensing-btn" id="btnOperatorSensingToggle" disabled>
-            <span data-i18n="scan_start">Start Scan</span>
-          </button>
-          <button type="button" class="btn-secondary operator-sensing-btn" id="btnOperatorCapture" disabled>
-            <span data-i18n="scan_capture">Capture</span>
-          </button>
-          <button type="button" class="btn-ghost operator-sensing-btn" id="btnOperatorPause" disabled>
-            <span data-i18n="scan_pause">Pause</span>
-          </button>
+        <div class="operator-sensing-runtime">
+          <div class="operator-group-actions operator-sensing-buttons">
+            <button type="button" class="btn-primary operator-sensing-btn" id="btnOperatorSensingToggle" disabled>
+              <span data-i18n="scan_start">Start Scan</span>
+            </button>
+            <button type="button" class="btn-secondary operator-sensing-btn" id="btnOperatorCapture" disabled>
+              <span data-i18n="scan_capture">Capture</span>
+            </button>
+            <button type="button" class="btn-ghost operator-sensing-btn" id="btnOperatorPause" disabled>
+              <span data-i18n="scan_pause">Pause</span>
+            </button>
+          </div>
+          <div class="operator-thickness-controls">
+            <span id="operatorThicknessFeedback" class="operator-thickness-feedback" role="status" aria-live="polite"></span>
+            <label for="operatorSensingThickness" data-sensing-i18n="thickness_mm">Thickness (mm)</label>
+            <input type="number" id="operatorSensingThickness" value="22" min="0" max="10000" step="0.5" disabled />
+            <button type="button" class="btn-ghost btn-sm" id="btnOperatorSetThickness" disabled>
+              <svg class="ico" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M3 9h18v6H3zM7 9v3M11 9v2M15 9v3"/>
+              </svg>
+              <span data-sensing-i18n="set_thickness">Set Thickness</span>
+            </button>
+          </div>
         </div>
         <span class="operator-group-meta" id="operatorSensingMeta">—</span>
       </div>
@@ -1240,7 +1253,7 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="/static/snapshot_workflow.js?v=1"></script>
-  <script src="/static/sensing_panel.js?v=19"></script>
+  <script src="/static/sensing_panel.js?v=20"></script>
   <script src="/static/sensing_viewer.js?v=16"></script>
   <script src="/static/projector_panel.js?v=17"></script>
   <script src="/static/app.js?v=19"></script>

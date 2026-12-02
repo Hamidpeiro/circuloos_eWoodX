@@ -29,6 +29,12 @@
       save: "Save",
       pause: "Pause / Resume",
       set_thickness: "Set Thickness",
+      thickness_mm: "Thickness (mm)",
+      thickness_sending: "Sending…",
+      thickness_sent: "Request sent",
+      thickness_failed: "Request failed",
+      thickness_invalid: "Invalid value",
+      thickness_invalid_detail: "Enter a valid thickness in millimeters.",
       output: "Sensing Output",
       refresh: "Refresh",
       stopped: "Stopped",
@@ -62,6 +68,12 @@
       save: "Guardar",
       pause: "Pausar / Reanudar",
       set_thickness: "Establecer grosor",
+      thickness_mm: "Grosor (mm)",
+      thickness_sending: "Enviando…",
+      thickness_sent: "Solicitud enviada",
+      thickness_failed: "Error de envío",
+      thickness_invalid: "Valor inválido",
+      thickness_invalid_detail: "Introduce un grosor válido en milímetros.",
       output: "Salida de captura",
       refresh: "Actualizar",
       stopped: "Detenido",
@@ -95,6 +107,12 @@
       save: "Opslaan",
       pause: "Pauzeren / Hervatten",
       set_thickness: "Dikte instellen",
+      thickness_mm: "Dikte (mm)",
+      thickness_sending: "Verzenden…",
+      thickness_sent: "Verzoek verzonden",
+      thickness_failed: "Verzoek mislukt",
+      thickness_invalid: "Ongeldige waarde",
+      thickness_invalid_detail: "Voer een geldige dikte in millimeters in.",
       output: "Procesuitvoer",
       refresh: "Vernieuwen",
       stopped: "Gestopt",
@@ -117,6 +135,7 @@
   let pendingSave = null;
   let operationalEpoch = 0;
   let operationalPid = null;
+  let thicknessFeedback = null;
   const snapshotWorkflow = window.eWoodXSnapshotWorkflow.create({
     getProcessState: () => sensingState,
     getConfiguredEnabled: () => $("sensingSnapshotBlanking").checked,
@@ -237,6 +256,7 @@
       el.textContent = translate(el.dataset.sensingI18n);
     });
     renderSensingAction();
+    renderThicknessFeedback();
     renderStatus();
   }
 
@@ -469,12 +489,14 @@
       "btnSaveSensing",
       "btnPauseSensing",
       "btnSetSensingThickness",
+      "btnOperatorSetThickness",
     ]) {
       $(id).disabled = actionBusy || sensingState !== "Ready";
     }
 
     $("sensingThickness").disabled =
       actionBusy || sensingState !== "Ready";
+    $("operatorSensingThickness").disabled = $("sensingThickness").disabled;
 
     const ui = snapshotWorkflow.getState();
     const capture = $("btnSaveSensing");
@@ -629,6 +651,7 @@
     if (nextPid !== operationalPid) {
       operationalPid = nextPid;
       operationalEpoch += 1;
+      setThicknessFeedback(null);
       operationalStatus = null;
       pendingSave = null;
       snapshotWorkflow.reset();
@@ -739,15 +762,73 @@
   $("btnPauseSensing").addEventListener("click", pauseSensing);
   $("btnSaveSensing").addEventListener("click", captureOrSave);
 
-  $("btnSetSensingThickness").addEventListener("click", () => {
-    const value = Number($("sensingThickness").value);
+  // -------------------------------------------------------------------
+  // Shared runtime thickness control — Settings and main operator console
+  // -------------------------------------------------------------------
+
+  function renderThicknessFeedback() {
+    const el = $("operatorThicknessFeedback");
+    const text = thicknessFeedback ? translate(thicknessFeedback.key) : "";
+    if (el.textContent !== text) el.textContent = text;
+    el.title = thicknessFeedback?.detail || text;
+    el.classList.toggle("thickness-error", !!thicknessFeedback?.error);
+  }
+
+  function setThicknessFeedback(key, detail = "", error = false) {
+    thicknessFeedback = key ? { key, detail, error } : null;
+    renderThicknessFeedback();
+  }
+
+  function syncThicknessInput(source) {
+    const target = source.id === "sensingThickness"
+      ? $("operatorSensingThickness")
+      : $("sensingThickness");
+    target.value = source.value;
+  }
+
+  async function setSensingThickness(source) {
+    if (sensingState !== "Ready" || actionBusy) return false;
+
+    syncThicknessInput(source);
+    const value = source.valueAsNumber;
     if (!Number.isFinite(value) || value < 0 || value > 10000) {
-      message("Enter a valid thickness in millimeters.", true);
-      return;
+      const detail = translate("thickness_invalid_detail");
+      message(detail, true);
+      setThicknessFeedback("thickness_invalid", detail, true);
+      return false;
     }
-    runAction("/api/system/sensing/command/thickness", {
+
+    const epoch = operationalEpoch;
+    setThicknessFeedback("thickness_sending");
+    const accepted = await runAction("/api/system/sensing/command/thickness", {
       thickness_mm: value,
     });
+
+    // The existing endpoint acknowledges command delivery only.
+    // Never present the draft number as a verified measurement or readback.
+    if (epoch === operationalEpoch && sensingState === "Ready") {
+      setThicknessFeedback(
+        accepted ? "thickness_sent" : "thickness_failed",
+        $("sensingMessage").textContent,
+        !accepted,
+      );
+    }
+    return accepted;
+  }
+
+  syncThicknessInput($("sensingThickness"));
+  for (const id of ["sensingThickness", "operatorSensingThickness"]) {
+    $(id).addEventListener("input", event => {
+      syncThicknessInput(event.currentTarget);
+      setThicknessFeedback(null);
+    });
+  }
+
+  $("btnSetSensingThickness").addEventListener("click", () => {
+    void setSensingThickness($("sensingThickness"));
+  });
+  $("btnOperatorSetThickness").addEventListener("click", () => {
+    void setSensingThickness($("operatorSensingThickness"));
   });
 
   const observer = new MutationObserver(updateLanguage);
