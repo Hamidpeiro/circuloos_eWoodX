@@ -109,6 +109,7 @@ class EWoodXSensingComposer:
         enable_synchronization: bool = cfg.ENABLE_SYNCHRONIZATION,
         on_preview_frame: Callable | None = None,
         sensing_mode: str = "continuous",
+        enable_snapshot_blanking: bool = cfg.ENABLE_SNAPSHOT_BLANKING,
     ) -> None:
 
         self.entity_manager = entity_manager
@@ -166,6 +167,31 @@ class EWoodXSensingComposer:
             raise ValueError(
                 "Sensing synchronization requires streaming."
             )
+
+        self.enable_snapshot_blanking = bool(
+            enable_snapshot_blanking
+        )
+
+        if self.enable_snapshot_blanking:
+
+            if self.sensing_mode != "snapshot":
+
+                raise ValueError(
+                    "Snapshot blanking requires snapshot mode."
+                )
+
+            if not enable_streaming:
+
+                raise ValueError(
+                    "Snapshot blanking requires streaming."
+                )
+
+            if self.enable_synchronization:
+
+                raise ValueError(
+                    "Snapshot blanking and per-frame "
+                    "synchronization are mutually exclusive."
+                )
 
         self.runtime_root = Path(
             cfg.PROJECTOR_RUNTIME_ROOT
@@ -248,8 +274,39 @@ class EWoodXSensingComposer:
                 stream_service=self.stream_service,
                 should_cancel=self._should_cancel_capture,
             )
-            if self.enable_synchronization
+            if (
+                self.enable_synchronization
+                or self.enable_snapshot_blanking
+            )
             else None
+        )
+
+        # ---------------------------------------------------------
+        # Optional snapshot inspection workflow
+        # ---------------------------------------------------------
+
+        self.snapshot_state = (
+            "INITIAL"
+            if self.enable_snapshot_blanking
+            else "DISABLED"
+        )
+
+        self.snapshot_capture_requested = False
+
+        self.snapshot_acquisition_deadline = None
+
+        self.snapshot_inspection_deadline = None
+
+        self.snapshot_inspection_result = None
+
+        self.snapshot_inspection_sequence = -1
+
+        self.snapshot_acquisition_timeout = (
+            cfg.SNAPSHOT_ACQUISITION_TIMEOUT_MS / 1000.0
+        )
+
+        self.snapshot_inspection_time = (
+            cfg.SNAPSHOT_INSPECTION_TIME_MS / 1000.0
         )
 
         # ---------------------------------------------------------
@@ -1532,6 +1589,293 @@ class EWoodXSensingComposer:
                     exc,
                 )
 
+    # =========================================================
+    # OPTIONAL SNAPSHOT BLANKING WORKFLOW
+    # =========================================================
+
+    def _clear_snapshot_inspection(self):
+
+        self.snapshot_capture_requested = False
+
+        self.snapshot_acquisition_deadline = None
+
+        self.snapshot_inspection_deadline = None
+
+        self.snapshot_inspection_result = None
+
+        self.snapshot_inspection_sequence = -1
+
+        self.latest_valid_candidate = None
+
+        self.latest_valid_candidate_sequence = -1
+
+
+    def _begin_snapshot_scan(self, capture_requested=False):
+
+        self._clear_snapshot_inspection()
+
+        self.snapshot_capture_requested = (
+            capture_requested
+        )
+
+        self.snapshot_state = "BLANKING"
+
+        self.capture_sync_service.begin_blanking()
+
+        if capture_requested:
+
+            self.snapshot_acquisition_deadline = (
+                time.monotonic()
+                + self.snapshot_acquisition_timeout
+            )
+
+            self.snapshot_state = "ACQUIRING"
+
+        else:
+
+            self.snapshot_state = "SCANNING"
+
+
+    def _end_snapshot_scan(self):
+
+        try:
+
+            self.capture_sync_service.end_blanking()
+
+        finally:
+
+            self._clear_snapshot_inspection()
+
+            self.snapshot_state = "PROJECTING"
+
+
+    def _abort_snapshot_scan(self, error):
+
+        try:
+
+            self._end_snapshot_scan()
+
+        except Exception as restore_error:
+
+            error = (
+                f"{error} | Restoration: {restore_error}"
+            )
+
+        self.last_error = str(error)
+
+        print(
+            "[eWoodX] Snapshot acquisition error:",
+            self.last_error,
+        )
+
+
+    def request_snapshot_capture(self):
+
+        """
+        Request a new snapshot without immediately
+        committing a measurement.
+        """
+
+        if self.paused:
+
+            raise RuntimeError(
+                "Cannot acquire a snapshot while paused."
+            )
+
+        if self.snapshot_state in (
+            "BLANKING",
+            "ACQUIRING",
+            "INSPECTING",
+            "FINALIZING",
+        ):
+
+            raise RuntimeError(
+                "A snapshot operation is already active."
+            )
+
+        self.last_error = None
+
+        # Preserve the existing persistence retry mechanism.
+        # This is not a request for a new physical snapshot.
+
+        if self.pending_snapshot_result is not None:
+
+            return self.capture_snapshot()
+
+        # Initial scanning is already blanked.
+        # Wait for a new valid frame after the request.
+
+        if self.snapshot_state == "SCANNING":
+
+            self.latest_valid_candidate = None
+
+            self.latest_valid_candidate_sequence = -1
+
+            self.snapshot_capture_requested = True
+
+            self.snapshot_acquisition_deadline = (
+                time.monotonic()
+                + self.snapshot_acquisition_timeout
+            )
+
+            self.snapshot_state = "ACQUIRING"
+
+        else:
+
+            # Begin the blanking operation in the sensing
+            # loop, after the command has been acknowledged.
+
+            self._clear_snapshot_inspection()
+
+            self.snapshot_capture_requested = True
+
+            self.snapshot_state = "REQUESTED"
+
+        return {
+            "capture_requested": True,
+            "snapshot_state": self.snapshot_state,
+        }
+
+
+    def cancel_snapshot_capture(self):
+
+        if self.snapshot_state not in (
+            "REQUESTED",
+            "BLANKING",
+            "ACQUIRING",
+            "INSPECTING",
+        ):
+
+            return {
+                "cancelled": False,
+                "snapshot_state": self.snapshot_state,
+            }
+
+        self._end_snapshot_scan()
+
+        return {
+            "cancelled": True,
+            "snapshot_state": self.snapshot_state,
+        }
+
+
+    def _freeze_snapshot_inspection(self, result):
+
+        self.capture_sync_service.maintain_blanking()
+
+        self.snapshot_inspection_result = {
+            key: (
+                value.copy()
+                if isinstance(value, np.ndarray)
+                else copy.deepcopy(value)
+            )
+            for key, value in result.items()
+        }
+
+        self.snapshot_inspection_sequence = (
+            self.frame_sequence
+        )
+
+        # The deadline starts when the frozen preview
+        # has been submitted for display.
+
+        self.snapshot_inspection_deadline = None
+
+        self.snapshot_acquisition_deadline = None
+
+        self.snapshot_state = "INSPECTING"
+
+
+    def _update_snapshot_workflow(self):
+
+        """
+        Advance the optional acquisition workflow.
+
+        Called from the existing sensing loop.
+        """
+
+        if not self.enable_snapshot_blanking:
+            return
+
+        try:
+
+            if self.snapshot_state == "INITIAL":
+
+                self._begin_snapshot_scan(
+                    capture_requested=False
+                )
+
+            elif self.snapshot_state == "REQUESTED":
+
+                self._begin_snapshot_scan(
+                    capture_requested=True
+                )
+
+            elif self.snapshot_state in (
+                "SCANNING",
+                "ACQUIRING",
+                "INSPECTING",
+            ):
+
+                self.capture_sync_service.maintain_blanking()
+
+            if self.snapshot_state == "ACQUIRING":
+
+                if (
+                    self.snapshot_acquisition_deadline
+                    is not None
+                    and time.monotonic()
+                    >= self.snapshot_acquisition_deadline
+                ):
+
+                    raise CaptureSyncError(
+                        "No valid snapshot measurement "
+                        "within acquisition timeout."
+                    )
+
+            elif self.snapshot_state == "INSPECTING":
+
+                if (
+                    self.snapshot_inspection_deadline
+                    is not None
+                    and time.monotonic()
+                    >= self.snapshot_inspection_deadline
+                ):
+
+                    # Confirm the blanking session before
+                    # accepting the inspected candidate.
+
+                    self.capture_sync_service.maintain_blanking(
+                        force=True
+                    )
+
+                    self.snapshot_state = "FINALIZING"
+
+                    self.latest_valid_candidate = (
+                        self.snapshot_inspection_result
+                    )
+
+                    self.latest_valid_candidate_sequence = (
+                        self.snapshot_inspection_sequence
+                    )
+
+                    try:
+
+                        saved = self.capture_snapshot()
+
+                        print(
+                            "[eWoodX] Snapshot completed:",
+                            saved,
+                        )
+
+                    finally:
+
+                        self._end_snapshot_scan()
+
+        except Exception as exc:
+
+            self._abort_snapshot_scan(exc)
+
     def capture_snapshot(self):
         """
         Accept and persist the latest valid processed frame.
@@ -1889,6 +2233,49 @@ class EWoodXSensingComposer:
                 else None
             ),
 
+            "snapshot_blanking_enabled": (
+                self.enable_snapshot_blanking
+            ),
+
+            "snapshot_state": (
+                self.snapshot_state
+            ),
+
+            "snapshot_capture_requested": (
+                self.snapshot_capture_requested
+            ),
+
+            "snapshot_inspection_sequence": (
+                self.snapshot_inspection_sequence
+            ),
+
+            "snapshot_inspection_remaining_ms": (
+                max(
+                    0.0,
+                    (
+                        self.snapshot_inspection_deadline
+                        - time.monotonic()
+                    ) * 1000.0,
+                )
+                if self.snapshot_inspection_deadline
+                is not None
+                else None
+            ),
+
+            "snapshot_inspection_time_ms": (
+                self.snapshot_inspection_time * 1000.0
+            ),
+
+            "snapshot_capture_available": (
+                self.enable_snapshot_blanking
+                and self.running
+                and not self.paused
+                and self.snapshot_state in (
+                    "SCANNING",
+                    "PROJECTING",
+                )
+            ),
+
             # -------------------------------------------------
             # Performance
             # -------------------------------------------------
@@ -1917,7 +2304,22 @@ class EWoodXSensingComposer:
             return self.finalize()
 
         if command == "capture_snapshot":
+
+            if self.enable_snapshot_blanking:
+
+                return self.request_snapshot_capture()
+
             return self.capture_snapshot()
+
+        if command == "cancel_snapshot":
+
+            if not self.enable_snapshot_blanking:
+
+                raise RuntimeError(
+                    "Snapshot blanking is disabled."
+                )
+
+            return self.cancel_snapshot_capture()
 
         if command == "set_thickness":
 
@@ -1944,7 +2346,16 @@ class EWoodXSensingComposer:
             }
 
         if command == "pause":
+
+            if (
+                self.enable_snapshot_blanking
+                and self.snapshot_state != "PROJECTING"
+            ):
+
+                self._end_snapshot_scan()
+
             self.paused = True
+
             return {"paused": True}
 
         if command == "resume":
@@ -1969,6 +2380,7 @@ class EWoodXSensingComposer:
             try:
                 command = input(
                     "[eWoodX] S=save, C=capture snapshot, "
+                    "X=cancel snapshot, "
                     "T=thickness, P=pause/resume, Q=quit: "
                 ).strip().lower()
 
@@ -1985,6 +2397,12 @@ class EWoodXSensingComposer:
 
                 self.command_queue.put(
                     ("capture_snapshot", {})
+                )
+
+            elif command == "x":
+
+                self.command_queue.put(
+                    ("cancel_snapshot", {})
                 )
 
             elif command == "q":
@@ -2114,18 +2532,35 @@ class EWoodXSensingComposer:
     def _capture_frame(self):
 
         """
-        Capture one frame using the configured acquisition mode.
-
-        Synchronization disabled:
-            Direct camera acquisition.
-
-        Synchronization enabled:
-            Acquire a frame during temporary projector blanking.
+        Acquire one camera frame using the selected
+        acquisition strategy.
         """
+
+        if self.enable_snapshot_blanking:
+
+            if self.snapshot_state in (
+                "SCANNING",
+                "ACQUIRING",
+                "INSPECTING",
+            ):
+
+                return (
+                    self.capture_sync_service
+                    .capture_while_blanked()
+                )
+
+            # Projection is visible.
+            # Camera acquisition continues normally.
+
+            return self.camera.capture()
+
+        # Existing synchronized acquisition.
 
         if self.capture_sync_service is not None:
 
             return self.capture_sync_service.capture()
+
+        # Existing direct acquisition.
 
         return self.camera.capture()
 
@@ -2336,6 +2771,10 @@ class EWoodXSensingComposer:
 
                     continue
 
+                if self.enable_snapshot_blanking:
+
+                    self._update_snapshot_workflow()
+
                 # -----------------------------------------------------
                 # Frame acquisition
                 # -----------------------------------------------------
@@ -2351,6 +2790,10 @@ class EWoodXSensingComposer:
                     self.last_error = str(exc)
 
                     self._reset_cycle_timing()
+
+                    if self.enable_snapshot_blanking:
+
+                        self._abort_snapshot_scan(exc)
 
                     print(
                         "[eWoodX] Capture synchronization error:",
@@ -2403,21 +2846,66 @@ class EWoodXSensingComposer:
 
                         else:
 
-                            # Snapshot mode:
-                            # Keep the latest valid processed
-                            # result in memory only.
-                            #
-                            # No entity ID allocation.
-                            # No runtime JSON write.
-                            # No measurement publication.
-                            #
-                            # Capture explicitly accepts and
-                            # persists the chosen result.
-                            self.latest_valid_candidate = result
+                            if not self.enable_snapshot_blanking:
 
-                            self.latest_valid_candidate_sequence = (
-                                self.frame_sequence
-                            )
+                                # Snapshot mode:
+                                # Keep the latest valid processed
+                                # result in memory only.
+                                #
+                                # No entity ID allocation.
+                                # No runtime JSON write.
+                                # No measurement publication.
+                                #
+                                # Capture explicitly accepts and
+                                # persists the chosen result.
+
+                                self.latest_valid_candidate = (
+                                    result
+                                )
+
+                                self.latest_valid_candidate_sequence = (
+                                    self.frame_sequence
+                                )
+
+                            elif self.snapshot_state in (
+                                "SCANNING",
+                                "ACQUIRING",
+                            ):
+
+                                # Only accept a candidate from
+                                # an active blanking session.
+
+                                self.capture_sync_service.maintain_blanking()
+
+                                self.latest_valid_candidate = (
+                                    result
+                                )
+
+                                self.latest_valid_candidate_sequence = (
+                                    self.frame_sequence
+                                )
+
+                                if (
+                                    self.snapshot_state
+                                    == "ACQUIRING"
+                                ):
+
+                                    self._freeze_snapshot_inspection(
+                                        result
+                                    )
+
+                    if (
+                        self.enable_snapshot_blanking
+                        and not result["valid"]
+                        and self.snapshot_state in (
+                            "SCANNING",
+                            "ACQUIRING",
+                        )
+                    ):
+
+                        self.latest_valid_candidate = None
+
+                        self.latest_valid_candidate_sequence = -1
 
                     # -------------------------------------------------
                     # Preview
@@ -2431,12 +2919,27 @@ class EWoodXSensingComposer:
                     # No additional camera capture or
                     # segmentation is performed.
 
+                    preview_frame = result["preview"]
+
+                    if (
+                        self.enable_snapshot_blanking
+                        and self.snapshot_state == "INSPECTING"
+                        and self.snapshot_inspection_result
+                        is not None
+                    ):
+
+                        preview_frame = (
+                            self.snapshot_inspection_result[
+                                "preview"
+                            ]
+                        )
+
                     if self.on_preview_frame is not None:
 
                         try:
 
                             self.on_preview_frame(
-                                result["preview"]
+                                preview_frame
                             )
 
                         except Exception as exc:
@@ -2456,10 +2959,22 @@ class EWoodXSensingComposer:
 
                         cv2.imshow(
                             window_name,
-                            result["preview"],
+                            preview_frame,
                         )
 
                         cv2.waitKey(1)
+
+                    if (
+                        self.enable_snapshot_blanking
+                        and self.snapshot_state == "INSPECTING"
+                        and self.snapshot_inspection_deadline
+                        is None
+                    ):
+
+                        self.snapshot_inspection_deadline = (
+                            time.monotonic()
+                            + self.snapshot_inspection_time
+                        )
 
                     # -------------------------------------------------
                     # Performance diagnostics
@@ -2491,6 +3006,22 @@ class EWoodXSensingComposer:
 
             self.running = False
             self.stop_input_thread.set()
+
+            if (
+                self.enable_snapshot_blanking
+                and self.capture_sync_service is not None
+            ):
+
+                try:
+
+                    self.capture_sync_service.end_blanking()
+
+                except Exception as exc:
+
+                    print(
+                        "[eWoodX] Snapshot restoration error:",
+                        exc,
+                    )
 
             if stream_started:
                 self.stream_service.stop()

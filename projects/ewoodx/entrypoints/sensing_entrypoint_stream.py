@@ -75,6 +75,7 @@ ENABLE_HANDDRAW = False
 ENABLE_STREAMING = True
 ENABLE_PREVIEW = True
 ENABLE_SYNCHRONIZATION = False
+ENABLE_SNAPSHOT_BLANKING = False
 WEB_STATUS_MARKER = "[eWoodX][SENSING_STATUS] "
 
 
@@ -111,6 +112,13 @@ def _publish_web_operational_status(composer, stop_event):
                     "last_finalized_entity_id",
                     "last_saved_snapshot_sequence",
                     "last_error",
+                    "snapshot_blanking_enabled",
+                    "snapshot_state",
+                    "snapshot_capture_requested",
+                    "snapshot_inspection_sequence",
+                    "snapshot_inspection_remaining_ms",
+                    "snapshot_inspection_time_ms",
+                    "snapshot_capture_available",
                 )
             }
 
@@ -172,6 +180,7 @@ class EWoodXSensingEntrypointStream:
         web_preview_fps: float = 5.0,
         sensing_mode: str = "continuous",
         enable_web_status: bool = False,
+        enable_snapshot_blanking: bool = ENABLE_SNAPSHOT_BLANKING,
         ) -> None:
 
         if (
@@ -239,6 +248,31 @@ class EWoodXSensingEntrypointStream:
             raise ValueError(
                 "Sensing synchronization requires streaming."
             )
+
+        self.enable_snapshot_blanking = bool(
+            enable_snapshot_blanking
+        )
+
+        if self.enable_snapshot_blanking:
+
+            if self.sensing_mode != "snapshot":
+
+                raise ValueError(
+                    "Snapshot blanking requires snapshot mode."
+                )
+
+            if not self.enable_streaming:
+
+                raise ValueError(
+                    "Snapshot blanking requires streaming."
+                )
+
+            if self.enable_synchronization:
+
+                raise ValueError(
+                    "Snapshot blanking cannot be combined "
+                    "with per-frame synchronization."
+                )
 
         self.intrinsic_file = (
             Path(intrinsic_file)
@@ -938,6 +972,11 @@ class EWoodXSensingEntrypointStream:
         )
 
         print(
+            f"  Snapshot blanking: "
+            f"{self.enable_snapshot_blanking}"
+        )
+
+        print(
             f"  Sensing mode: "
             f"{self.sensing_mode}"
         )
@@ -987,6 +1026,10 @@ class EWoodXSensingEntrypointStream:
 
                 enable_synchronization=(
                     self.enable_synchronization
+                ),
+
+                enable_snapshot_blanking=(
+                    self.enable_snapshot_blanking
                 ),
 
                 on_entity_finalized=None,
@@ -1198,6 +1241,22 @@ def parse_arguments(
         action="store_false",
     )
 
+    snapshot_blanking_group = (
+        parser.add_mutually_exclusive_group()
+    )
+
+    snapshot_blanking_group.add_argument(
+        "--enable-snapshot-blanking",
+        dest="enable_snapshot_blanking",
+        action="store_true",
+    )
+
+    snapshot_blanking_group.add_argument(
+        "--disable-snapshot-blanking",
+        dest="enable_snapshot_blanking",
+        action="store_false",
+    )
+
     # ---------------------------------------------------------
     # Optional browser preview
     # ---------------------------------------------------------
@@ -1237,6 +1296,7 @@ def parse_arguments(
         enable_streaming=ENABLE_STREAMING,
         enable_preview=ENABLE_PREVIEW,
         enable_synchronization=ENABLE_SYNCHRONIZATION,
+        enable_snapshot_blanking=ENABLE_SNAPSHOT_BLANKING,
     )
 
     # ---------------------------------------------------------
@@ -1311,6 +1371,28 @@ def parse_arguments(
             "Sensing synchronization requires streaming."
         )
 
+    if args.enable_snapshot_blanking:
+
+        if args.sensing_mode != "snapshot":
+
+            parser.error(
+                "Snapshot blanking requires "
+                "--sensing-mode snapshot."
+            )
+
+        if not args.enable_streaming:
+
+            parser.error(
+                "Snapshot blanking requires streaming."
+            )
+
+        if args.enable_synchronization:
+
+            parser.error(
+                "Snapshot blanking and synchronization "
+                "cannot be enabled together."
+            )
+
     if args.intrinsic_file is not None:
 
         if not args.intrinsic_file.is_file():
@@ -1356,6 +1438,10 @@ def main(
 
         enable_synchronization=(
             args.enable_synchronization
+        ),
+
+        enable_snapshot_blanking=(
+            args.enable_snapshot_blanking
         ),
 
         web_preview_path=(

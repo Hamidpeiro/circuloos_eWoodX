@@ -639,15 +639,33 @@ class EWoodXProjectorComposer:
 
         if self.projection_blanked:
 
-            # Repeated request for the same session.
+            # Repeated request from the same session owner:
+            # renew the existing blanking watchdog.
             if (
                 self.blanking_session_id == session_id
                 and self.blanking_owner == source
             ):
+
+                if (
+                    self.blanking_started_at is None
+                    or time.monotonic() - self.blanking_started_at
+                    >= self.max_blanking_duration
+                ):
+                    self._resume_projection_output()
+
+                    raise RuntimeError(
+                        "Blanking session expired before renewal."
+                    )
+
+                self.blanking_started_at = time.monotonic()
+
                 return {
                     "session_id": session_id,
                     "projection_blanked": True,
                     "already_blanked": True,
+                    "max_blanking_duration": (
+                        self.max_blanking_duration
+                    ),
                 }
 
             raise RuntimeError(
