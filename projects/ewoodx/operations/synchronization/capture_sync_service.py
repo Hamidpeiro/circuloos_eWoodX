@@ -59,8 +59,8 @@ class CaptureSyncService:
         discard_frames=SYNC_DISCARD_FRAMES,
         min_projection_time_ms=SYNC_MIN_PROJECTION_TIME_MS,
         command_timeout_ms=SYNC_COMMAND_TIMEOUT_MS,
-        snapshot_settling_time_ms=SNAPSHOT_SETTLING_TIME_MS,
         should_cancel=None,
+        snapshot_settling_time_ms=SNAPSHOT_SETTLING_TIME_MS,
     ):
 
         if camera is None:
