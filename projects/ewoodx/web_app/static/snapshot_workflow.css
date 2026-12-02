@@ -1,0 +1,40 @@
+/* Optional snapshot inspection footer. It reserves space below the image,
+   rather than covering the timber geometry with an overlay. */
+.sensing-view.snapshot-ui-visible:not(.hidden) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.snapshot-ui-visible .sensing-frame { grid-row: 1; min-height: 0; }
+.snapshot-ui-visible .sensing-view-indicator { top: 14px; bottom: auto; }
+.snapshot-inspection-banner {
+  grid-row: 2;
+  position: relative;
+  z-index: 7;
+  min-width: 0;
+  padding: 8px 16px 10px;
+  background: #191919;
+  border-top: 1px solid #444;
+  color: #e6e2d8;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.snapshot-inspection-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+#snapshotInspectionState { font-weight: 700; }
+#snapshotInspectionCountdown { font-variant-numeric: tabular-nums; color: #e3b650; }
+#snapshotInspectionDetail { color: #bdb9b0; overflow-wrap: anywhere; }
+#snapshotInspectionNotice { margin-top: 4px; color: #8cdaab; overflow-wrap: anywhere; }
+#snapshotInspectionNotice.snapshot-error { color: #f0a08c; }
+.snapshot-inspection-progress { height: 3px; margin-top: 7px; background: #3b3b3b; }
+#snapshotInspectionFill { display: block; height: 100%; background: #e3b650; width: 0; }
+#btnOperatorCapture.snapshot-mode span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#btnOperatorCapture.snapshot-cancel, #btnSaveSensing.snapshot-cancel {
+  color: var(--cut);
+  border-color: var(--cut);
+}

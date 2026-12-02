@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
   <link rel="stylesheet" href="/static/styles.css?v=19" />
+  <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
 
 </head>
 <body>
@@ -110,6 +111,18 @@
           <div class="sensing-view-indicator" id="sensingViewIndicator">
             <span class="sensing-view-dot" id="sensingViewDot"></span>
             <span id="sensingViewStatus">Stopped</span>
+          </div>
+
+          <div class="snapshot-inspection-banner hidden" id="snapshotInspectionBanner">
+            <div class="snapshot-inspection-head">
+              <strong id="snapshotInspectionState" role="status" aria-live="polite"></strong>
+              <span id="snapshotInspectionCountdown" aria-live="off"></span>
+            </div>
+            <div id="snapshotInspectionDetail"></div>
+            <div id="snapshotInspectionNotice" class="hidden"></div>
+            <div class="snapshot-inspection-progress hidden" id="snapshotInspectionProgress">
+              <span id="snapshotInspectionFill"></span>
+            </div>
           </div>
 
         </div>
@@ -491,6 +504,14 @@
               <span data-sensing-i18n="synchronization">Capture synchronization</span>
               <input type="checkbox" id="sensingSynchronization" />
             </label>
+
+            <label class="check-line">
+              <span data-sensing-i18n="snapshot_blanking">Snapshot blanking + inspection</span>
+              <input type="checkbox" id="sensingSnapshotBlanking" />
+            </label>
+            <div class="sensing-information" data-sensing-i18n="snapshot_blanking_hint">
+              Snapshot mode and streaming required. Start the streaming projector before sensing.
+            </div>
 
             <label class="check-line">
               <span data-sensing-i18n="handdraw">Handdraw detection</span>
@@ -1218,9 +1239,10 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/sensing_panel.js?v=18"></script>
-  <script src="/static/sensing_viewer.js?v=15"></script>
+  <script src="/static/snapshot_workflow.js?v=1"></script>
+  <script src="/static/sensing_panel.js?v=19"></script>
+  <script src="/static/sensing_viewer.js?v=16"></script>
   <script src="/static/projector_panel.js?v=17"></script>
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>

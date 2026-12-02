@@ -78,6 +78,7 @@
   let generation = 0;
 
   let currentStatus = "stopped";
+  let lastFrameLoadedAt = null;
 
   function translate(key) {
     const language =
@@ -163,6 +164,7 @@
     // older view or sensing session.
 
     generation += 1;
+    lastFrameLoadedAt = null;
 
     clearRefreshTimer();
 
@@ -201,6 +203,7 @@
 
       requestPending = false;
 
+      lastFrameLoadedAt = performance.now();
       setStatus("live");
 
       scheduleRefresh(
@@ -327,6 +330,14 @@
   window.eWoodXSensingViewer = {
     setActive,
     updateSystemStatus,
+    getPreviewState() {
+      return {
+        active,
+        live: currentStatus === "live",
+        frame_age_ms: lastFrameLoadedAt === null
+          ? null : Math.max(0, performance.now() - lastFrameLoadedAt),
+      };
+    },
   };
 
   setStatus("stopped");

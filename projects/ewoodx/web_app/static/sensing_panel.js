@@ -19,6 +19,8 @@
       capture_snapshot: "Capture Snapshot",
       streaming: "Streaming",
       synchronization: "Capture synchronization",
+      snapshot_blanking: "Snapshot blanking + inspection",
+      snapshot_blanking_hint: "Snapshot mode and streaming required. Start the streaming projector before sensing.",
       handdraw: "Handdraw detection",
       preview: "OpenCV preview",
       intrinsic: "Intrinsic calibration file (optional)",
@@ -50,6 +52,8 @@
       capture_snapshot: "Capturar instantánea",
       streaming: "Transmisión",
       synchronization: "Sincronización de captura",
+      snapshot_blanking: "Oscurecimiento e inspección de captura",
+      snapshot_blanking_hint: "Requiere modo instantánea y transmisión. Inicia el proyector con transmisión antes de capturar.",
       handdraw: "Detección de dibujo manual",
       preview: "Vista previa OpenCV",
       intrinsic: "Archivo de calibración intrínseca (opcional)",
@@ -81,6 +85,8 @@
       capture_snapshot: "Momentopname vastleggen",
       streaming: "Streaming",
       synchronization: "Opnamesynchronisatie",
+      snapshot_blanking: "Momentopname verduisteren en controleren",
+      snapshot_blanking_hint: "Momentopnamemodus en streaming vereist. Start de streamingprojector vóór het scannen.",
       handdraw: "Handtekeningdetectie",
       preview: "OpenCV-voorbeeld",
       intrinsic: "Intrinsiek kalibratiebestand (optioneel)",
@@ -109,6 +115,16 @@
   let operationalBusy = false;
   let operationalStatus = null;
   let pendingSave = null;
+  let operationalEpoch = 0;
+  let operationalPid = null;
+  const snapshotWorkflow = window.eWoodXSnapshotWorkflow.create({
+    getProcessState: () => sensingState,
+    getConfiguredEnabled: () => $("sensingSnapshotBlanking").checked,
+    getActionBusy: () => actionBusy,
+    sendCommand: command => runAction("/api/system/sensing/command/" + command),
+    onChange: () => renderStatus(),
+    message,
+  });
 
 
   const configIds = [
@@ -122,6 +138,7 @@
     "sensingMode",
     "sensingStreaming",
     "sensingSynchronization",
+    "sensingSnapshotBlanking",
     "sensingHanddraw",
     "sensingPreview",
     "sensingIntrinsicFile",
@@ -165,6 +182,7 @@
     $("sensingMode").value = config.sensing_mode || "continuous";
     $("sensingStreaming").checked = !!config.enable_streaming;
     $("sensingSynchronization").checked = !!config.enable_synchronization;
+    $("sensingSnapshotBlanking").checked = !!config.enable_snapshot_blanking;
     $("sensingHanddraw").checked = !!config.enable_handdraw;
     $("sensingPreview").checked = !!config.enable_preview;
     $("sensingIntrinsicFile").value = config.intrinsic_file || "";
@@ -305,6 +323,10 @@
     if (!streaming) {
       $("sensingSynchronization").checked = false;
     }
+    if (!streaming || $("sensingMode").value !== "snapshot" ||
+        $("sensingSynchronization").checked) {
+      $("sensingSnapshotBlanking").checked = false;
+    }
     $("sensingSynchronization").disabled =
       !streaming || actionBusy || sensingIsActive() || configLocked;
 
@@ -419,6 +441,9 @@
 
     $("sensingSynchronization").disabled =
       active || actionBusy || configLocked || !$("sensingStreaming").checked;
+    $("sensingSnapshotBlanking").disabled =
+      active || actionBusy || configLocked || !$("sensingStreaming").checked ||
+      $("sensingMode").value !== "snapshot";
 
     $("btnRefreshSensingWorkspaces").disabled = active || actionBusy || configLocked;
     renderConfigurationLock();
@@ -450,6 +475,17 @@
 
     $("sensingThickness").disabled =
       actionBusy || sensingState !== "Ready";
+
+    const ui = snapshotWorkflow.getState();
+    const capture = $("btnSaveSensing");
+    capture.classList.toggle("snapshot-cancel", ui.enabled && ui.cancelMode);
+    if (ui.enabled) {
+      capture.removeAttribute("data-sensing-i18n");
+      capture.textContent = ui.buttonLabel;
+      capture.disabled = !ui.canAct;
+    }
+    snapshotWorkflow.render();
+    window.dispatchEvent(new Event("ewoodx:sensing-ui"));
   }
 
   function startupConfiguration() {
@@ -476,6 +512,7 @@
       sensing_mode: $("sensingMode").value,
       enable_streaming: $("sensingStreaming").checked,
       enable_synchronization: $("sensingSynchronization").checked,
+      enable_snapshot_blanking: $("sensingSnapshotBlanking").checked,
       enable_handdraw: $("sensingHanddraw").checked,
       enable_preview: $("sensingPreview").checked,
       intrinsic_file: $("sensingIntrinsicFile").value.trim() || null,
@@ -545,14 +582,22 @@
       : "No saved entity reported";
     $("sensingRetryStatus").textContent = status?.snapshot_pending_retry
       ? "Previous snapshot retained for retry" : "";
+    const ui = snapshotWorkflow.getState();
+    if (ui.enabled) {
+      $("sensingOperationalState").textContent = "Snapshot · " + ui.statusLabel;
+      $("sensingValidFrame").textContent = ui.detail;
+    }
   }
 
   async function refreshOperationalStatus() {
     if (operationalBusy) return;
     operationalBusy = true;
+    const epoch = operationalEpoch;
     try {
       const response = await requestJSON("/api/system/sensing/operational-status");
+      if (epoch !== operationalEpoch || sensingState !== "Ready") return;
       operationalStatus = response.available ? response.status : null;
+      snapshotWorkflow.updateStatus(operationalStatus, response.status_age_ms);
       if (pendingSave && operationalStatus) {
         const savedId = operationalStatus.last_finalized_entity_id;
         if (savedId && savedId !== pendingSave.beforeId) {
@@ -565,9 +610,13 @@
         }
       }
       renderOperationalStatus();
+      renderStatus();
     } catch (error) {
+      if (epoch !== operationalEpoch || sensingState !== "Ready") return;
       operationalStatus = null;
+      snapshotWorkflow.updateStatus(null, 0);
       renderOperationalStatus();
+      renderStatus();
     } finally {
       operationalBusy = false;
     }
@@ -576,6 +625,14 @@
   function updateSystemStatus(data) {
     const processes = data?.processes || {};
     hostReady = processes.stream_host?.state === "Ready";
+    const nextPid = processes.sensing?.state === "Ready" ? processes.sensing.pid : null;
+    if (nextPid !== operationalPid) {
+      operationalPid = nextPid;
+      operationalEpoch += 1;
+      operationalStatus = null;
+      pendingSave = null;
+      snapshotWorkflow.reset();
+    }
 
     renderStatus(processes.sensing || { state: "Unavailable", pid: null });
     if (processes.sensing?.state === "Ready") {
@@ -583,7 +640,9 @@
     } else {
       operationalStatus = null;
       pendingSave = null;
+      snapshotWorkflow.reset();
       renderOperationalStatus();
+      renderStatus();
     }
 
     if (!$("settingsDrawer").classList.contains("hidden")) {
@@ -618,7 +677,12 @@
   $("sensingWorkspaceSelect").addEventListener("change", refreshEntries);
   $("sensingEntryMode").addEventListener("change", updateConfigurationVisibility);
   $("sensingStreaming").addEventListener("change", updateConfigurationVisibility);
-  $("sensingMode").addEventListener("change", renderSensingAction);
+  $("sensingMode").addEventListener("change", updateConfigurationVisibility);
+  $("sensingSynchronization").addEventListener("change", updateConfigurationVisibility);
+  $("sensingSnapshotBlanking").addEventListener("change", () => {
+    if ($("sensingSnapshotBlanking").checked) $("sensingSynchronization").checked = false;
+    updateConfigurationVisibility();
+  });
   $("sensingNewWorkspaceName").addEventListener("input", renderStatus);
 
   $("btnRefreshSensingWorkspaces").addEventListener("click", refreshWorkspaces);
@@ -643,6 +707,7 @@
 
   async function captureOrSave() {
     if (sensingState !== "Ready" || actionBusy) return false;
+    if (snapshotWorkflow.getState().enabled) return snapshotWorkflow.captureOrCancel();
     const snapshot = $("sensingMode").value === "snapshot";
     const prompt = snapshot
       ? "Capture and save the latest valid processed frame?"
@@ -665,6 +730,7 @@
       sensing_mode: $("sensingMode").value,
       operational_status: operationalStatus,
       configuration_locked: configLocked,
+      snapshot_ui: snapshotWorkflow.getState(),
     };
   }
 
@@ -698,6 +764,14 @@
     captureOrSave,
     getSensingState,
   };
+
+  // Faster status polling only for the optional snapshot workflow.
+  // The existing system-status polling remains unchanged.
+  setInterval(() => {
+    if (sensingState === "Ready" && snapshotWorkflow.getState().enabled) {
+      void refreshOperationalStatus();
+    }
+  }, 250);
 
   updateLanguage();
   initializeConfiguration();

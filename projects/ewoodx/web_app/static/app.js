@@ -2852,6 +2852,24 @@
   // -------------------------------------------------------------------
 
   let operatorSensingBusy = false;
+  let snapshotReturnView = null;
+
+  // Both the Settings and main Capture buttons use the same sensing controller.
+  window.addEventListener("ewoodx:snapshot-start", () => {
+    snapshotReturnView = currentView;
+    $("settingsDrawer").classList.add("hidden");
+    setView("sensing");
+  });
+  window.addEventListener("ewoodx:snapshot-finish", event => {
+    const result = event.detail || {};
+    const previous = snapshotReturnView;
+    snapshotReturnView = null;
+    if (result.restoreView && previous && currentView === "sensing") {
+      setView(previous);
+    }
+    if (result.message) showToast(result.message);
+  });
+  window.addEventListener("ewoodx:sensing-ui", renderOperatorSensing);
 
   function renderOperatorSensing() {
     const controller = window.eWoodXSensingPanel;
@@ -2862,6 +2880,7 @@
     const operational = info?.operational_status || null;
     const snapshot = (info?.sensing_mode || "continuous") === "snapshot";
     const paused = Boolean(operational?.paused);
+    const enhanced = info?.snapshot_ui?.enabled ? info.snapshot_ui : null;
 
     const startStop = $("btnOperatorSensingToggle");
     const capture = $("btnOperatorCapture");
@@ -2878,21 +2897,29 @@
     }
 
     startStop.querySelector("span").textContent = t(active ? "scan_stop" : "scan_start");
-    capture.querySelector("span").textContent = t(snapshot ? "scan_capture" : "scan_next");
+    capture.querySelector("span").textContent = enhanced?.buttonLabel || t(snapshot ? "scan_capture" : "scan_next");
+    capture.classList.toggle("snapshot-mode", !!enhanced);
+    capture.classList.toggle("snapshot-cancel", !!enhanced?.cancelMode);
+    capture.title = enhanced?.buttonLabel || "";
     pause.querySelector("span").textContent = t(paused ? "scan_resume" : "scan_pause");
 
     startStop.disabled = operatorSensingBusy || !["Stopped", "Starting", "Ready"].includes(processState);
-    capture.disabled = operatorSensingBusy || !ready || !operational ||
-      (!operational.has_valid_measurement && !operational.snapshot_pending_retry);
+    capture.disabled = enhanced
+      ? operatorSensingBusy || !enhanced.canAct
+      : operatorSensingBusy || !ready || !operational ||
+        (!operational.has_valid_measurement && !operational.snapshot_pending_retry);
     pause.disabled = operatorSensingBusy || !ready;
 
     $("operatorSensingStatus").textContent = ready
-      ? t(paused ? "scan_paused" : "scan_processing")
+      ? enhanced?.statusLabel || t(paused ? "scan_paused" : "scan_processing")
       : processState;
-    const mode = snapshot ? "Snapshot" : "Continuous";
-    const frame = operational
-      ? t(operational.has_valid_measurement ? "scan_valid" : "scan_no_frame")
-      : t("scan_waiting");
+    const mode = snapshot || enhanced ? "Snapshot" : "Continuous";
+    const frame = enhanced
+      ? [enhanced.remainingMs === null ? "" : Math.ceil(enhanced.remainingMs / 100) / 10 + "s",
+         enhanced.noticeText || enhanced.detail].filter(Boolean).join(" · ")
+      : operational
+        ? t(operational.has_valid_measurement ? "scan_valid" : "scan_no_frame")
+        : t("scan_waiting");
     const lastId = operational?.last_finalized_entity_id;
     $("operatorSensingMeta").textContent =
       mode + " · " + frame + (lastId ? " · " + t("scan_saved") + ": " + lastId : "");

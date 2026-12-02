@@ -190,6 +190,7 @@ class SensingStartRequest(BaseModel):
     enable_streaming: bool = True
     enable_preview: bool = True
     enable_synchronization: bool = False
+    enable_snapshot_blanking: bool = False
 
     intrinsic_file: str | None = None
 
@@ -293,6 +294,23 @@ def validate_sensing_configuration(
                 "requires streaming."
             ),
         )
+
+    if config.enable_snapshot_blanking:
+        if config.sensing_mode != "snapshot":
+            raise HTTPException(
+                status_code=400,
+                detail="Snapshot blanking requires snapshot mode.",
+            )
+        if not config.enable_streaming:
+            raise HTTPException(
+                status_code=400,
+                detail="Snapshot blanking requires streaming.",
+            )
+        if config.enable_synchronization:
+            raise HTTPException(
+                status_code=400,
+                detail="Snapshot blanking and per-frame synchronization are mutually exclusive.",
+            )
 
     # Check existence through the generic framework.
     # Actual workspace resolution remains inside
@@ -407,6 +425,10 @@ def build_sensing_arguments(
         (
             "synchronization",
             config.enable_synchronization,
+        ),
+        (
+            "snapshot-blanking",
+            config.enable_snapshot_blanking,
         ),
     ]
 
@@ -634,8 +656,14 @@ async def get_sensing_operational_status(request: Request) -> dict:
             reported_at = float(status.get("reported_at", 0))
         except (ValueError, TypeError, json.JSONDecodeError):
             continue
-        if 0 <= time.time() - reported_at <= WEB_STATUS_MAX_AGE_SECONDS:
-            return {"available": True, "process": process, "status": status}
+        status_age = time.time() - reported_at
+        if 0 <= status_age <= WEB_STATUS_MAX_AGE_SECONDS:
+            return {
+                "available": True,
+                "process": process,
+                "status": status,
+                "status_age_ms": status_age * 1000.0,
+            }
         break
 
     return {"available": False, "process": process, "status": None}
@@ -862,6 +890,16 @@ async def capture_sensing_snapshot(
         request=request,
         command="c",
         description="capture_snapshot",
+    )
+
+
+@router.post("/command/cancel-snapshot")
+async def cancel_sensing_snapshot(request: Request) -> dict:
+    """Deliver cancellation to Python; completion is reported by operational status."""
+    return await _send_sensing_command(
+        request=request,
+        command="x",
+        description="cancel_snapshot",
     )
 
 
