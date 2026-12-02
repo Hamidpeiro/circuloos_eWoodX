@@ -1,0 +1,13 @@
+eWoodX DIRECT 4-CORNER PROJECTOR CALIBRATION
+=======================================================
+
+World -> Projector Homography:
+[[ 7.1078976641e-01  9.1300583238e-04  1.9706569835e-13]
+ [ 0.0000000000e+00 -7.2652546272e-01  7.9800000000e+02]
+ [ 0.0000000000e+00  1.4288041195e-06  1.0000000000e+00]]
+
+Aligned Points:
+Marker 1: World=(0.0, 0.0) mm  ->  Projector=(0.00, 798.00) px
+Marker 0: World=(1798.0, 0.0) mm  ->  Projector=(1278.00, 798.00) px
+Marker 2: World=(0.0, 1097.0) mm  ->  Projector=(1.00, 1.00) px
+Marker 3: World=(1798.0, 1097.0) mm  ->  Projector=(1277.00, 1.00) px

@@ -2,12 +2,12 @@ ANGETUBE INTRINSIC CALIBRATION REPORT
 ==================================================
 
 Calibration model: OpenCV Fisheye
-Checkerboard inner corners: (13, 8)
+Checkerboard inner corners: (5, 8)
 Checkerboard square size: 20.000000 mm
 Accepted images: 10
 Total images: 10
 Image resolution: 3840 x 2160
-RMS reprojection error: 0.55617580 px
+RMS reprojection error: 0.30437724 px
 Fisheye balance: 0.0
 Fisheye FOV scale: 1.0
 Fisheye CHECK_COND: True
@@ -15,9 +15,9 @@ Fisheye RECOMPUTE_EXTRINSIC: True
 Fisheye FIX_SKEW: True
 
 Camera Matrix (K):
-[[2104.29177362    0.         1922.91826971]
- [   0.         2074.89692071 1078.89851856]
+[[2540.39053514    0.         1959.7634113 ]
+ [   0.         2536.48039386 1160.02162492]
  [   0.            0.            1.        ]]
 
 Distortion Coefficients (D):
-[ 0.27400714  0.37425779 -0.97087431  2.11151808]
+[0.36134559 0.19860423 0.3043222  0.6935328 ]

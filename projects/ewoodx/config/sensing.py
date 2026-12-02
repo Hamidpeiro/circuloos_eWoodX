@@ -17,11 +17,11 @@ CALIBRATION_ROOT = (
 # ---------------------------------------------------------------------
 
 TABLE_WIDTH_MM = (
-    1780.0
+    1798.0
 )
 
 TABLE_HEIGHT_MM = (
-    1040.0
+    1097.0
 )
 
 # ---------------------------------------------------------------------
@@ -76,7 +76,7 @@ ARDUCAM_ARUCO_DICTIONARY = (
 )
 
 ARDUCAM_MARKER_SIZE_MM = (
-    100.0
+    150.0
 )
 
 ARDUCAM_MARKER_WORLD_POSITIONS_MM = {
@@ -101,7 +101,7 @@ ARDUCAM_MARKER_OUTER_CORNERS = {
 # Angetube acquisition
 # ---------------------------------------------------------------------
 
-ANGETUBE_CAMERA_INDEX = 0
+ANGETUBE_CAMERA_INDEX = 1
 
 ANGETUBE_IMAGE_WIDTH = 3840
 ANGETUBE_IMAGE_HEIGHT = 2160
@@ -122,7 +122,7 @@ ANGETUBE_FOCUS_MODE = (
 )
 
 ANGETUBE_FOCUS_VALUE = (
-    380
+    390
 )
 
 ANGETUBE_EXPOSURE_MODE = (
@@ -134,11 +134,11 @@ ANGETUBE_EXPOSURE_VALUE = (
 )
 
 ANGETUBE_BRIGHTNESS = (
-    9
+    62
 )
 
 ANGETUBE_CONTRAST = (
-    32
+    64
 )
 
 ANGETUBE_SATURATION = (
@@ -166,7 +166,7 @@ ANGETUBE_WHITE_BALANCE_TEMPERATURE = (
 )
 
 ANGETUBE_DIGITAL_ZOOM = (
-    2.00
+    1.50
 )
 
 
@@ -175,7 +175,7 @@ ANGETUBE_DIGITAL_ZOOM = (
 # ---------------------------------------------------------------------
 
 ANGETUBE_CHECKERBOARD_INNER_CORNERS = (
-    13,
+    5,
     8,
 )
 
@@ -356,5 +356,5 @@ ARDUCAM_CAMERA_HEIGHT_MM = (
 # ---------------------------------------------------------------------
 
 ANGETUBE_CAMERA_HEIGHT_MM = (
-    1620.0
+    2268.0
 )
