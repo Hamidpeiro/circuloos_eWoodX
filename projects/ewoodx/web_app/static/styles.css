@@ -1962,3 +1962,52 @@ body:has(#projectorStatusDot:is(.starting, .stopping)) .kiosk-console #operatorP
   grid-row: 4;
   align-self: end;
 }
+
+/* ============================================================
+   eWoodX Sensing — Thickness Plate Configuration
+   ============================================================ */
+
+#sensingSection .sensing-plate-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+#sensingSection .sensing-plate-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#sensingSection .sensing-plate-color {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(17, 17, 17, 0.15);
+  flex-shrink: 0;
+}
+
+#sensingSection .sensing-plate-color.red {
+  background: #ff0000;
+}
+
+#sensingSection .sensing-plate-color.blue {
+  background: #0064ff;
+}
+
+#sensingSection .sensing-plate-color.green {
+  background: #00c800;
+}
+
+#sensingSection .sensing-plate-color.yellow {
+  background: #ffff00;
+}
+
+#sensingSection .sensing-plate-config input {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

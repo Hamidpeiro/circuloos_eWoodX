@@ -35,6 +35,15 @@
       thickness_failed: "Request failed",
       thickness_invalid: "Invalid value",
       thickness_invalid_detail: "Enter a valid thickness in millimeters.",
+      thickness_plate_config: "Thickness Plate Configuration",
+      plate_red: "Red (mm)",
+      plate_blue: "Blue (mm)",
+      plate_green: "Green (mm)",
+      plate_yellow: "Yellow (mm)",
+      plate_config_hint: "Thickness values are applied when sensing starts.",
+      plate_config_loading: "Loading thickness plate configuration.",
+      plate_config_fallback: "Defaults unavailable. Leave all four fields empty to use Python defaults.",
+      plate_config_invalid: "Enter four valid, nonnegative thickness values.",
       output: "Sensing Output",
       refresh: "Refresh",
       stopped: "Stopped",
@@ -74,6 +83,15 @@
       thickness_failed: "Error de envío",
       thickness_invalid: "Valor inválido",
       thickness_invalid_detail: "Introduce un grosor válido en milímetros.",
+      thickness_plate_config: "Configuración de placas de grosor",
+      plate_red: "Rojo (mm)",
+      plate_blue: "Azul (mm)",
+      plate_green: "Verde (mm)",
+      plate_yellow: "Amarillo (mm)",
+      plate_config_hint: "Los valores de grosor se aplican al iniciar la captura.",
+      plate_config_loading: "Cargando configuración de placas.",
+      plate_config_fallback: "Valores predeterminados no disponibles. Deja los cuatro campos vacíos para usar los valores de Python.",
+      plate_config_invalid: "Introduce cuatro valores de grosor válidos y no negativos.",
       output: "Salida de captura",
       refresh: "Actualizar",
       stopped: "Detenido",
@@ -113,6 +131,15 @@
       thickness_failed: "Verzoek mislukt",
       thickness_invalid: "Ongeldige waarde",
       thickness_invalid_detail: "Voer een geldige dikte in millimeters in.",
+      thickness_plate_config: "Dikteplaatconfiguratie",
+      plate_red: "Rood (mm)",
+      plate_blue: "Blauw (mm)",
+      plate_green: "Groen (mm)",
+      plate_yellow: "Geel (mm)",
+      plate_config_hint: "De diktewaarden worden toegepast wanneer het scannen start.",
+      plate_config_loading: "Dikteplaatconfiguratie laden.",
+      plate_config_fallback: "Standaardwaarden niet beschikbaar. Laat alle vier velden leeg om de Python-standaardwaarden te gebruiken.",
+      plate_config_invalid: "Voer vier geldige, niet-negatieve diktewaarden in.",
       output: "Procesuitvoer",
       refresh: "Vernieuwen",
       stopped: "Gestopt",
@@ -145,6 +172,19 @@
     message,
   });
 
+  // Thickness plate startup configuration.
+  // Color identifiers remain fixed.
+
+  const THICKNESS_PLATE_FIELDS = {
+    red: "sensingPlateRed",
+    blue: "sensingPlateBlue",
+    green: "sensingPlateGreen",
+    yellow: "sensingPlateYellow",
+  };
+
+  let thicknessPlateLoading = true;
+  let thicknessPlateDefaultsAvailable = false;
+
 
   const configIds = [
     "sensingWorkspaceMode",
@@ -161,6 +201,7 @@
     "sensingHanddraw",
     "sensingPreview",
     "sensingIntrinsicFile",
+    ...Object.values(THICKNESS_PLATE_FIELDS),
   ];
 
   // Browser-local startup preferences. Python remains responsible for
@@ -189,7 +230,114 @@
     $("btnLockSensingConfig").setAttribute("aria-pressed", String(configLocked));
     $("sensingConfigLockStatus").textContent = configLocked
       ? "Saved configuration · locked" : "Editable configuration";
-    $("btnLockSensingConfig").disabled = sensingIsActive() || actionBusy || loadingEntries;
+    $("btnLockSensingConfig").disabled =
+      sensingIsActive() ||
+      actionBusy ||
+      loadingEntries ||
+      thicknessPlateLoading;
+  }
+
+  function readThicknessPlateValues() {
+    const entries = Object.entries(THICKNESS_PLATE_FIELDS);
+
+    // If the defaults endpoint is unavailable, an entirely
+    // empty configuration preserves the original Python defaults.
+    const allEmpty = entries.every(
+      ([color, id]) => $(id).value.trim() === ""
+    );
+
+    if (allEmpty && !thicknessPlateDefaultsAvailable) {
+      return null;
+    }
+
+    const values = {};
+
+    for (const [color, id] of entries) {
+      const input = $(id);
+      const value = input.valueAsNumber;
+
+      if (
+        input.value.trim() === "" ||
+        !Number.isFinite(value) ||
+        value < 0
+      ) {
+        throw new Error(
+          translate("plate_config_invalid")
+        );
+      }
+
+      values[color] = value;
+    }
+
+    return values;
+  }
+
+  async function initializeThicknessPlateValues(savedValues) {
+    try {
+      let values = savedValues;
+
+      // Existing saved configurations may not have
+      // thickness plate values yet.
+      if (values == null) {
+        const response = await requestJSON(
+          "/api/system/sensing/thickness-plate-defaults",
+          {
+            signal: AbortSignal.timeout(5000),
+          }
+        );
+
+        values = response.thickness_plate_values;
+
+        if (
+          !values ||
+          !Object.keys(THICKNESS_PLATE_FIELDS).every(
+            color =>
+              typeof values[color] === "number" &&
+              Number.isFinite(values[color]) &&
+              values[color] >= 0
+          )
+        ) {
+          throw new Error("Invalid thickness plate defaults.");
+        }
+      }
+
+      for (const [color, id] of Object.entries(
+        THICKNESS_PLATE_FIELDS
+      )) {
+        $(id).value = values[color] ?? "";
+      }
+
+      thicknessPlateDefaultsAvailable = true;
+
+      // Allow correction if an old or corrupted saved
+      // configuration contains invalid thickness values.
+      try {
+        readThicknessPlateValues();
+      } catch (error) {
+        configLocked = false;
+        message(error.message, true);
+      }
+
+    } catch (error) {
+      // A failed defaults request must not prevent
+      // the original sensing workflow from working.
+      thicknessPlateDefaultsAvailable = false;
+
+      for (const id of Object.values(
+        THICKNESS_PLATE_FIELDS
+      )) {
+        $(id).value = "";
+      }
+
+      console.warn(
+        "[eWoodX] Thickness plate defaults unavailable:",
+        error
+      );
+
+    } finally {
+      thicknessPlateLoading = false;
+      renderStatus();
+    }
   }
 
   function applyConfigurationFields(config) {
@@ -213,6 +361,11 @@
       configLocked = !!stored.locked;
       applyConfigurationFields(stored.config);
     }
+
+    await initializeThicknessPlateValues(
+      stored?.config?.thickness_plate_values ?? null
+    );
+
     await refreshWorkspaces();
     if (stored) {
       const config = stored.config;
@@ -456,6 +609,27 @@
       $(id).disabled = active || actionBusy || configLocked;
     }
 
+    // Thickness plate settings follow the existing
+    // startup configuration lock and sensing state.
+
+    for (const id of Object.values(
+      THICKNESS_PLATE_FIELDS
+    )) {
+      $(id).disabled =
+        active ||
+        actionBusy ||
+        configLocked ||
+        thicknessPlateLoading;
+    }
+
+    $("sensingPlateConfigHint").textContent = translate(
+      thicknessPlateLoading
+        ? "plate_config_loading"
+        : thicknessPlateDefaultsAvailable
+          ? "plate_config_hint"
+          : "plate_config_fallback"
+    );
+
     $("sensingEntryMode").disabled =
       active || actionBusy || configLocked || $("sensingWorkspaceMode").value === "new";
 
@@ -479,6 +653,7 @@
 
     $("btnStartSensing").disabled =
       active || actionBusy || loadingEntries ||
+      thicknessPlateLoading ||
       !validWorkspace || !validEntry ||
       ($("sensingStreaming").checked && !hostReady);
 
@@ -538,6 +713,8 @@
       enable_handdraw: $("sensingHanddraw").checked,
       enable_preview: $("sensingPreview").checked,
       intrinsic_file: $("sensingIntrinsicFile").value.trim() || null,
+
+      thickness_plate_values: readThicknessPlateValues(),
     };
   }
 
@@ -674,7 +851,12 @@
   }
 
   $("btnLockSensingConfig").addEventListener("click", () => {
-    if (sensingIsActive() || actionBusy || loadingEntries) return;
+    if (
+      sensingIsActive() ||
+      actionBusy ||
+      loadingEntries ||
+      thicknessPlateLoading
+    ) return;
     if (!configLocked) {
       const validWorkspace = $("sensingWorkspaceMode").value === "new"
         ? !!$("sensingNewWorkspaceName").value.trim()
@@ -683,6 +865,12 @@
         || !!$("sensingEntrySelect").value;
       if (!validWorkspace || !validEntry) {
         message("Choose a valid workspace and entry before locking.", true);
+        return;
+      }
+      try {
+        readThicknessPlateValues();
+      } catch (error) {
+        message(error.message, true);
         return;
       }
     }
@@ -713,7 +901,28 @@
 
   async function startSensing() {
     if (sensingIsActive() || actionBusy) return false;
-    return runAction("/api/system/sensing/start", startupConfiguration());
+
+    if (thicknessPlateLoading) {
+      message(
+        translate("plate_config_loading"),
+        true
+      );
+      return false;
+    }
+
+    let config;
+
+    try {
+      config = startupConfiguration();
+    } catch (error) {
+      message(error.message, true);
+      return false;
+    }
+
+    return runAction(
+      "/api/system/sensing/start",
+      config
+    );
   }
 
   async function stopSensing() {

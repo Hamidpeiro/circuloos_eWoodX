@@ -50,6 +50,12 @@ from projects.ewoodx.config.workspace import (
     EWOODX_REPOSITORY_ROOT,
 )
 
+from projects.ewoodx.config.sensing import (
+    THICKNESS_PLATES,
+    ARDUCAM_CAMERA_HEIGHT_MM,
+    ANGETUBE_CAMERA_HEIGHT_MM,
+)
+
 
 router = APIRouter(
     prefix="/api/system/sensing",
@@ -194,6 +200,8 @@ class SensingStartRequest(BaseModel):
 
     intrinsic_file: str | None = None
 
+    thickness_plate_values: dict[str, float] | None = None
+
 # =============================================================
 # Runtime sensing command models
 # =============================================================
@@ -311,6 +319,47 @@ def validate_sensing_configuration(
                 status_code=400,
                 detail="Snapshot blanking and per-frame synchronization are mutually exclusive.",
             )
+
+    # Validate optional thickness plate overrides.
+
+    if config.thickness_plate_values is not None:
+
+        values = config.thickness_plate_values
+
+        if set(values) != set(THICKNESS_PLATES):
+
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Thickness plate values must contain "
+                    "all configured plate colors."
+                ),
+            )
+
+        camera_height_mm = (
+            ARDUCAM_CAMERA_HEIGHT_MM
+            if config.equipment == "arducam"
+            else ANGETUBE_CAMERA_HEIGHT_MM
+        )
+
+        for color_name, value in values.items():
+
+            if (
+                not math.isfinite(value)
+                or value < 0
+                or (
+                    camera_height_mm > 0
+                    and value >= camera_height_mm
+                )
+            ):
+
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Invalid thickness for "
+                        f"{color_name} plate."
+                    ),
+                )
 
     # Check existence through the generic framework.
     # Actual workspace resolution remains inside
@@ -443,6 +492,16 @@ def build_sensing_arguments(
         arguments.extend([
             "--intrinsic-file",
             config.intrinsic_file,
+        ])
+
+    if config.thickness_plate_values is not None:
+
+        arguments.extend([
+            "--thickness-plate-values",
+            json.dumps(
+                config.thickness_plate_values,
+                separators=(",", ":"),
+            ),
         ])
 
     return arguments
@@ -774,6 +833,25 @@ async def get_sensing_preview(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+# =============================================================
+# Thickness plate defaults
+# =============================================================
+
+@router.get("/thickness-plate-defaults")
+async def get_thickness_plate_defaults() -> dict:
+    """
+    Expose the configured thickness values only.
+
+    Color detection parameters remain in Python.
+    """
+
+    return {
+        "thickness_plate_values": {
+            color_name: float(plate["thickness_mm"])
+            for color_name, plate in THICKNESS_PLATES.items()
+        }
+    }
 
 # =============================================================
 # Runtime Sensing Commands

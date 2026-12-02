@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
   <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
 
 </head>
@@ -542,6 +542,77 @@
               </label>
               <input id="sensingIntrinsicFile" type="text"
                      placeholder="Full Windows file path" />
+            </div>
+
+            <!-- Thickness reference plate configuration -->
+            <div class="sensing-plate-config">
+
+              <span class="label-caps"
+                    data-sensing-i18n="thickness_plate_config">
+                Thickness Plate Configuration
+              </span>
+
+              <div class="field-grid">
+
+                <div class="field">
+                  <label for="sensingPlateRed"
+                         class="sensing-plate-label">
+                    <span class="sensing-plate-color red"></span>
+                    <span data-sensing-i18n="plate_red">
+                      Red (mm)
+                    </span>
+                  </label>
+                  <input type="number"
+                         id="sensingPlateRed"
+                         min="0" step="any" disabled />
+                </div>
+
+                <div class="field">
+                  <label for="sensingPlateBlue"
+                         class="sensing-plate-label">
+                    <span class="sensing-plate-color blue"></span>
+                    <span data-sensing-i18n="plate_blue">
+                      Blue (mm)
+                    </span>
+                  </label>
+                  <input type="number"
+                         id="sensingPlateBlue"
+                         min="0" step="any" disabled />
+                </div>
+
+                <div class="field">
+                  <label for="sensingPlateGreen"
+                         class="sensing-plate-label">
+                    <span class="sensing-plate-color green"></span>
+                    <span data-sensing-i18n="plate_green">
+                      Green (mm)
+                    </span>
+                  </label>
+                  <input type="number"
+                         id="sensingPlateGreen"
+                         min="0" step="any" disabled />
+                </div>
+
+                <div class="field">
+                  <label for="sensingPlateYellow"
+                         class="sensing-plate-label">
+                    <span class="sensing-plate-color yellow"></span>
+                    <span data-sensing-i18n="plate_yellow">
+                      Yellow (mm)
+                    </span>
+                  </label>
+                  <input type="number"
+                         id="sensingPlateYellow"
+                         min="0" step="any" disabled />
+                </div>
+
+              </div>
+
+              <div class="sensing-information"
+                   id="sensingPlateConfigHint">
+                Loading thickness plate configuration.
+              </div>
+
             </div>
 
             </div>
@@ -1253,7 +1324,7 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="/static/snapshot_workflow.js?v=1"></script>
-  <script src="/static/sensing_panel.js?v=20"></script>
+  <script src="/static/sensing_panel.js?v=21"></script>
   <script src="/static/sensing_viewer.js?v=16"></script>
   <script src="/static/projector_panel.js?v=17"></script>
   <script src="/static/app.js?v=19"></script>

@@ -110,6 +110,7 @@ class EWoodXSensingComposer:
         on_preview_frame: Callable | None = None,
         sensing_mode: str = "continuous",
         enable_snapshot_blanking: bool = cfg.ENABLE_SNAPSHOT_BLANKING,
+        thickness_plate_values: dict[str, float] | None = None,
     ) -> None:
 
         self.entity_manager = entity_manager
@@ -211,7 +212,48 @@ class EWoodXSensingComposer:
         else:
             self.segmenter = MultiTimberSegmenter()
 
-        self.plate_detector = ThicknessPlateDetector()
+        # Optional thickness plate value overrides.
+        # Preserve the original color detection configuration.
+        if thickness_plate_values is None:
+
+            self.plate_detector = ThicknessPlateDetector()
+
+        else:
+
+            plates = copy.deepcopy(
+                cfg.THICKNESS_PLATES
+            )
+
+            if set(thickness_plate_values) != set(plates):
+
+                raise ValueError(
+                    "Thickness plate values must contain "
+                    "all configured plate colors."
+                )
+
+            for color_name, thickness in thickness_plate_values.items():
+
+                value = float(thickness)
+
+                if (
+                    not math.isfinite(value)
+                    or value < 0
+                    or (
+                        self.camera_height_mm > 0
+                        and value >= self.camera_height_mm
+                    )
+                ):
+
+                    raise ValueError(
+                        f"Invalid thickness for "
+                        f"{color_name} plate."
+                    )
+
+                plates[color_name]["thickness_mm"] = value
+
+            self.plate_detector = ThicknessPlateDetector(
+                plates=plates,
+            )
 
         self.handdraw_detector = (
             HanddrawDetector()

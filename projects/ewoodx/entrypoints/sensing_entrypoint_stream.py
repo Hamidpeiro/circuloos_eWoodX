@@ -24,6 +24,7 @@ from pathlib import Path
 import sys
 import argparse
 import json
+import math
 import threading
 import time
 
@@ -53,6 +54,7 @@ from projects.ewoodx.config import (
     EWOODX_WORKSPACE_LAYOUT,
     SENSING_DOMAIN,
     TIMBER_ENTITY_INDEX,
+    THICKNESS_PLATES,
 )
 
 from projects.ewoodx.operations.entry_allocator import (
@@ -181,7 +183,8 @@ class EWoodXSensingEntrypointStream:
         sensing_mode: str = "continuous",
         enable_web_status: bool = False,
         enable_snapshot_blanking: bool = ENABLE_SNAPSHOT_BLANKING,
-        ) -> None:
+        thickness_plate_values: dict[str, float] | None = None,
+    ) -> None:
 
         if (
             workspace is not None
@@ -238,6 +241,8 @@ class EWoodXSensingEntrypointStream:
         self.enable_handdraw = bool(enable_handdraw)
         self.enable_streaming = bool(enable_streaming)
         self.enable_preview = bool(enable_preview)
+
+        self.thickness_plate_values = thickness_plate_values
 
         self.enable_synchronization = bool(
             enable_synchronization
@@ -1032,6 +1037,10 @@ class EWoodXSensingEntrypointStream:
                     self.enable_snapshot_blanking
                 ),
 
+                thickness_plate_values=(
+                    self.thickness_plate_values
+                ),
+
                 on_entity_finalized=None,
 
                 on_preview_frame=(
@@ -1310,10 +1319,52 @@ def parse_arguments(
     )
 
     # ---------------------------------------------------------
+    # Optional thickness plate configuration
+    # ---------------------------------------------------------
+
+    parser.add_argument(
+        "--thickness-plate-values",
+        type=json.loads,
+        default=None,
+        help=(
+            "JSON mapping of plate colors to "
+            "timber thickness values in millimeters."
+        ),
+    )
+
+    # ---------------------------------------------------------
     # Parse and validate
     # ---------------------------------------------------------
 
     args = parser.parse_args(argv)
+
+    if args.thickness_plate_values is not None:
+
+        values = args.thickness_plate_values
+
+        if (
+            not isinstance(values, dict)
+            or set(values) != set(THICKNESS_PLATES)
+        ):
+
+            parser.error(
+                "--thickness-plate-values must contain "
+                "all configured plate colors."
+            )
+
+        for color_name, value in values.items():
+
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+
+                parser.error(
+                    f"Invalid thickness for "
+                    f"{color_name} plate."
+                )
 
     if args.workspace_mode in ("existing", "new"):
 
@@ -1442,6 +1493,10 @@ def main(
 
         enable_snapshot_blanking=(
             args.enable_snapshot_blanking
+        ),
+
+        thickness_plate_values=(
+            args.thickness_plate_values
         ),
 
         web_preview_path=(
