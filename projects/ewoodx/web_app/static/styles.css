@@ -1708,3 +1708,118 @@ body.projector-body {
   opacity: .5;
   cursor: not-allowed;
 }
+
+/* ============================================================
+   eWoodX Main Operator Console — Icons and Process Status
+   ------------------------------------------------------------
+   Presentation only. Reuse the process-state classes maintained
+   by the existing Settings panels and Design connection indicator.
+   No new commands, event listeners, polling or state model.
+   ============================================================ */
+
+.kiosk-console {
+  /* A little more space for the added icons, especially EN/ES/NL
+     labels. Keep all four operator groups in the existing row. */
+  grid-template-columns: minmax(160px, 0.9fr) minmax(445px, 2.4fr) minmax(180px, 1.1fr) minmax(360px, 2.6fr);
+
+  /* Geometric outline SVG masks match the existing .ico style.
+     Using currentColor preserves existing disabled/hover/cancel colors. */
+  --operator-icon-play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M8 5L19 12L8 19Z'/%3E%3C/svg%3E");
+  --operator-icon-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Crect x='6' y='6' width='12' height='12'/%3E%3C/svg%3E");
+  --operator-icon-capture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M3 7H7L9 4H15L17 7H21V20H3Z'/%3E%3Ccircle cx='12' cy='13' r='3.5'/%3E%3C/svg%3E");
+  --operator-icon-next-scan: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M8 3H3V8M16 3H21V8M3 16V21H8M21 16V21H16M7 12H17M13 8L17 12L13 16'/%3E%3C/svg%3E");
+  --operator-icon-pause-resume: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M4 5V19M8 5V19M13 5L21 12L13 19Z'/%3E%3C/svg%3E");
+  --operator-icon-cancel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M6 6L18 18M18 6L6 18'/%3E%3C/svg%3E");
+}
+
+@media (max-width: 1200px) {
+  .kiosk-console {
+    grid-template-columns: 160px 445px 180px 360px;
+  }
+}
+
+/* The existing button text and event handlers stay untouched. */
+.kiosk-console :is(#btnOperatorSystemToggle, #btnOperatorSensingToggle, #btnOperatorProjectorToggle) {
+  --operator-icon: var(--operator-icon-play);
+}
+
+.kiosk-console #btnOperatorCapture {
+  --operator-icon: var(--operator-icon-capture);
+}
+
+.kiosk-console #btnOperatorPause {
+  --operator-icon: var(--operator-icon-pause-resume);
+}
+
+.kiosk-console :is(#btnOperatorSystemToggle, #btnOperatorSensingToggle, #btnOperatorCapture, #btnOperatorPause, #btnOperatorProjectorToggle) {
+  gap: 5px;
+}
+
+.kiosk-console :is(#btnOperatorSystemToggle, #btnOperatorSensingToggle, #btnOperatorCapture, #btnOperatorPause, #btnOperatorProjectorToggle)::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  background-color: currentColor;
+  -webkit-mask: var(--operator-icon) center / contain no-repeat;
+  mask: var(--operator-icon) center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* Reflect exactly the existing Start/Stop label conditions, using
+   the same ready/starting/stopping state already rendered in Settings. */
+body:has(#hostStatusDot.ready):has(#streamDot.online) .kiosk-console #btnOperatorSystemToggle,
+body:has(#sensingStatusDot:is(.starting, .ready, .stopping)) .kiosk-console #btnOperatorSensingToggle,
+body:has(#projectorStatusDot:is(.starting, .ready)) .kiosk-console #btnOperatorProjectorToggle {
+  --operator-icon: var(--operator-icon-stop);
+}
+
+/* Capture is a camera icon in Snapshot mode and an advance icon
+   in Continuous mode. Keep the existing Snapshot Cancel color. */
+.kiosk-console:has(#operatorSensingMode option[value="continuous"]:checked) #btnOperatorCapture {
+  --operator-icon: var(--operator-icon-next-scan);
+}
+
+.kiosk-console #btnOperatorCapture.snapshot-cancel {
+  --operator-icon: var(--operator-icon-cancel);
+}
+
+/* Settings-equivalent status dots. The existing text remains visible
+   so the process status is never communicated by color alone. */
+.kiosk-console :is(#operatorSystemStatus, #operatorSensingStatus, #operatorProjectorStatus) {
+  --operator-status-dot: var(--neutral-light);
+  --operator-status-text: var(--neutral);
+  color: var(--operator-status-text);
+}
+
+.kiosk-console :is(#operatorSystemStatus, #operatorSensingStatus, #operatorProjectorStatus)::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background-color: var(--operator-status-dot);
+  vertical-align: middle;
+}
+
+/* Ready means the process is ready, not that a valid measurement
+   has been detected or that projector light is currently visible. */
+body:has(#hostStatusDot.ready):has(#streamDot.online) .kiosk-console #operatorSystemStatus,
+body:has(#sensingStatusDot.ready) .kiosk-console #operatorSensingStatus,
+body:has(#projectorStatusDot.ready) .kiosk-console #operatorProjectorStatus {
+  --operator-status-dot: var(--ok);
+  --operator-status-text: var(--ok);
+}
+
+/* Amber matches Settings for process transitions. For System,
+   a ready host without a connected Design client is only partial. */
+body:has(#hostStatusDot:is(.starting, .stopping)) .kiosk-console #operatorSystemStatus,
+body:has(#hostStatusDot.ready):not(:has(#streamDot.online)) .kiosk-console #operatorSystemStatus,
+body:has(#hostStatusDot:is(.ready, .stopped)):has(#btnOperatorSystemToggle:disabled) .kiosk-console #operatorSystemStatus,
+body:has(#sensingStatusDot:is(.starting, .stopping)) .kiosk-console #operatorSensingStatus,
+body:has(#projectorStatusDot:is(.starting, .stopping)) .kiosk-console #operatorProjectorStatus {
+  --operator-status-dot: #c78200;
+  --operator-status-text: #8a5800;
+}
