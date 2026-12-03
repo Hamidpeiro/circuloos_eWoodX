@@ -50,6 +50,10 @@ from projects.ewoodx.operations.design.sample_scenarios import (
     make_custom_board_measurement,
 )
 
+from projects.ewoodx.operations.design.mosaic_engine import (
+    clip_polyline_in_minus_out,
+)
+
 
 def normalize_input_board_json(raw_data: dict[str, Any], source_name: str = "uploaded.json") -> dict[str, Any]:
     """
@@ -217,6 +221,491 @@ def load_latest_runtime_measurement(runtime_root: Path | None = None) -> tuple[d
         raw = json.load(handle)
     return normalize_input_board_json(raw, source_name=latest.name), str(latest)
 
+def build_mosaic_projection_objects(
+    mosaic_result: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """
+    Convert existing mosaic guidance into generic
+    physical projection objects.
+
+    All coordinates are already expressed in
+    workspace millimeters.
+
+    This function does not modify the Mosaic Engine
+    output or recalculate nesting and joint geometry.
+
+    Supported guidance:
+        - Overlap trim hatches
+        - Tile boundaries
+        - Non-joint seam lines
+        - Dashed joint cut lines
+        - Joint cut end ticks
+        - Retained material direction
+        - Styled joint cut labels
+    """
+
+    projection = mosaic_result.get(
+        "projection_geometry",
+        {},
+    )
+
+    objects: list[dict[str, Any]] = []
+
+    joint_cuts = projection.get(
+        "joint_cut_lines",
+        [],
+    )
+
+    trim_polygons = projection.get(
+        "overlap_trim_polygons",
+        [],
+    )
+
+    joint_polylines = [
+        item["points"]
+        for item in joint_cuts
+        if item.get("points")
+    ]
+
+    # ---------------------------------------------------------
+    # Overlap trim polygons
+    # ---------------------------------------------------------
+
+    for index, trim in enumerate(
+        trim_polygons,
+        start=1,
+    ):
+
+        polygon = trim.get(
+            "polygon_mm",
+            [],
+        )
+
+        if len(polygon) < 3:
+            continue
+
+        objects.append({
+            "id": f"MOSAIC_TRIM_{index:04d}",
+            "name": "Overlap trim area",
+            "layer": "mosaic_trim",
+            "type": "polygon",
+            "points_mm": copy.deepcopy(polygon),
+            "visible": True,
+            "style": {
+                "show_outline": False,
+                "fill": {
+                    "type": "hatch",
+                    "color": "#E8B024",
+                    "angle_deg": 45.0,
+                    "spacing_mm": 12.0,
+                    "line_width_px": 1,
+                    "opacity": 0.85,
+                },
+            },
+            "z_index": 0,
+        })
+
+    # ---------------------------------------------------------
+    # Mosaic tile boundaries
+    # ---------------------------------------------------------
+
+    for index, polyline in enumerate(
+        projection.get("tile_border", []),
+        start=1,
+    ):
+
+        if len(polyline) < 2:
+            continue
+
+        objects.append({
+            "id": f"MOSAIC_TILE_{index:04d}",
+            "name": "Mosaic tile boundary",
+            "layer": "mosaic_tile_boundaries",
+            "type": "polyline",
+            "points_mm": copy.deepcopy(polyline),
+            "closed": True,
+            "style": {
+                "color": "#B38B6D",
+                "line_width_px": 2,
+                "line_style": "dashed",
+                "dash_pattern_mm": [
+                    14.0,
+                    8.0,
+                ],
+            },
+            "z_index": 10,
+        })
+
+    # ---------------------------------------------------------
+    # Non-joint mosaic seam lines
+    # ---------------------------------------------------------
+
+    for index, polyline in enumerate(
+        projection.get("seam_lines", []),
+        start=1,
+    ):
+
+        if len(polyline) < 2:
+            continue
+
+        # Progressive joint cuts are handled separately.
+        if polyline in joint_polylines:
+            continue
+
+        objects.append({
+            "id": f"MOSAIC_SEAM_{index:04d}",
+            "name": "Mosaic registration seam",
+            "layer": "mosaic_seams",
+            "type": "polyline",
+            "points_mm": copy.deepcopy(polyline),
+            "closed": False,
+            "style": {
+                "color": "#60B886",
+                "line_width_px": 2,
+                "line_style": "dotted",
+                "dot_spacing_mm": 8.0,
+            },
+            "z_index": 15,
+        })
+
+    # ---------------------------------------------------------
+    # Progressive mosaic joint cuts
+    # ---------------------------------------------------------
+
+    for index, joint in enumerate(
+        joint_cuts,
+        start=1,
+    ):
+
+        points = joint.get(
+            "points",
+            [],
+        )
+
+        if len(points) < 2:
+            continue
+
+        p0 = points[0]
+        p1 = points[-1]
+
+        dx = float(p1[0] - p0[0])
+        dy = float(p1[1] - p0[1])
+
+        length = math.hypot(
+            dx,
+            dy,
+        )
+
+        if length <= 1e-8:
+            continue
+
+        joint_id = (
+            f"MOSAIC_JOINT_{index:04d}"
+        )
+
+        mx = (
+            float(p0[0]) + float(p1[0])
+        ) * 0.5
+
+        my = (
+            float(p0[1]) + float(p1[1])
+        ) * 0.5
+
+        nx = -dy / length
+        ny = dx / length
+
+        # -----------------------------------------------------
+        # Dashed joint cut
+        # -----------------------------------------------------
+
+        objects.append({
+            "id": joint_id,
+            "name": "Progressive joint cut",
+            "layer": "mosaic_joint_cuts",
+            "type": "polyline",
+            "points_mm": copy.deepcopy(points),
+            "closed": False,
+            "style": {
+                "color": "#E8B024",
+                "line_width_px": 3,
+                "line_style": "dashed",
+                "dash_pattern_mm": [
+                    18.0,
+                    7.0,
+                ],
+            },
+            "z_index": 30,
+        })
+
+        # -----------------------------------------------------
+        # Joint cut endpoint ticks
+        # -----------------------------------------------------
+
+        tick_half_length = 8.0
+
+        for tick_index, point in enumerate(
+            (p0, p1),
+            start=1,
+        ):
+
+            px = float(point[0])
+            py = float(point[1])
+
+            tick_points = [
+                [
+                    px - nx * tick_half_length,
+                    py - ny * tick_half_length,
+                ],
+                [
+                    px + nx * tick_half_length,
+                    py + ny * tick_half_length,
+                ],
+            ]
+
+            objects.append({
+                "id": (
+                    f"{joint_id}_TICK_"
+                    f"{tick_index}"
+                ),
+                "name": "Joint endpoint",
+                "layer": "mosaic_joint_cuts",
+                "type": "line",
+                "points_mm": tick_points,
+                "style": {
+                    "color": "#E8B024",
+                    "line_width_px": 2,
+                    "line_style": "solid",
+                },
+                "z_index": 31,
+            })
+
+        # -----------------------------------------------------
+        # Retained material direction
+        # -----------------------------------------------------
+
+        kept_normal = joint.get(
+            "kept_normal"
+        )
+
+        if (
+            isinstance(
+                kept_normal,
+                (list, tuple),
+            )
+            and len(kept_normal) >= 2
+        ):
+
+            kx = float(kept_normal[0])
+            ky = float(kept_normal[1])
+
+            normal_length = math.hypot(
+                kx,
+                ky,
+            )
+
+            if normal_length > 1e-8:
+
+                kx /= normal_length
+                ky /= normal_length
+
+                board_polygons = (
+                    projection.get(
+                        "clip_polygons_mm"
+                    )
+                    or []
+                )
+
+                excluded_polygons = [
+                    trim["polygon_mm"]
+                    for trim in trim_polygons
+                    if len(
+                        trim.get(
+                            "polygon_mm",
+                            [],
+                        )
+                    ) >= 3
+                ]
+
+                # Use the joint quarter-position for
+                # the arrow, leaving the center clear
+                # for the existing joint label.
+                ax = (
+                    float(p0[0])
+                    + dx * 0.25
+                )
+
+                ay = (
+                    float(p0[1])
+                    + dy * 0.25
+                )
+
+                arrow_start = [
+                    ax + kx * 10.0,
+                    ay + ky * 10.0,
+                ]
+
+                arrow_end = [
+                    ax + kx * 50.0,
+                    ay + ky * 50.0,
+                ]
+
+                # Construct explicit arrowhead geometry
+                # to allow clipping of both shaft and head.
+                head_length = 10.0
+                head_half_width = 5.0
+
+                left = [
+                    arrow_end[0]
+                    - kx * head_length
+                    - ky * head_half_width,
+                    arrow_end[1]
+                    - ky * head_length
+                    + kx * head_half_width,
+                ]
+
+                right = [
+                    arrow_end[0]
+                    - kx * head_length
+                    + ky * head_half_width,
+                    arrow_end[1]
+                    - ky * head_length
+                    - kx * head_half_width,
+                ]
+
+                # Only display a direction arrow if all
+                # three components fit inside retained
+                # material. Avoid misleading partial arrows.
+                arrow_paths = [
+                    [
+                        arrow_start,
+                        arrow_end,
+                    ],
+                    [
+                        left,
+                        arrow_end,
+                    ],
+                    [
+                        arrow_end,
+                        right,
+                    ],
+                ]
+
+                valid_arrow = bool(
+                    board_polygons
+                )
+
+                if valid_arrow:
+
+                    for path in arrow_paths:
+
+                        clipped = (
+                            clip_polyline_in_minus_out(
+                                path,
+                                board_polygons,
+                                excluded_polygons,
+                            )
+                        )
+
+                        original_length = (
+                            math.dist(
+                                path[0],
+                                path[-1],
+                            )
+                        )
+
+                        clipped_length = sum(
+                            math.dist(a, b)
+                            for segment in clipped
+                            for a, b in zip(
+                                segment[:-1],
+                                segment[1:],
+                            )
+                        )
+
+                        if (
+                            clipped_length
+                            < original_length - 0.1
+                        ):
+
+                            valid_arrow = False
+                            break
+
+                if valid_arrow:
+
+                    objects.append({
+                        "id": (
+                            f"{joint_id}_DIRECTION"
+                        ),
+                        "name": (
+                            "Retained material direction"
+                        ),
+                        "layer": "mosaic_directions",
+                        "type": "arrow",
+                        "points_mm": [
+                            arrow_start,
+                            arrow_end,
+                        ],
+                        "style": {
+                            "color": "#FFFFFF",
+                            "line_width_px": 2,
+
+                            # Equivalent to the
+                            # checked head geometry.
+                            "head_length_mm": (
+                                math.hypot(
+                                    head_length,
+                                    head_half_width,
+                                )
+                            ),
+                            "head_angle_deg": (
+                                math.degrees(
+                                    math.atan2(
+                                        head_half_width,
+                                        head_length,
+                                    )
+                                )
+                            ),
+                        },
+                        "z_index": 32,
+                    })
+
+        # -----------------------------------------------------
+        # Styled joint cut label
+        # -----------------------------------------------------
+
+        label = joint.get(
+            "label",
+            "",
+        )
+
+        label_pos = joint.get(
+            "label_pos",
+            [mx, my],
+        )
+
+        if label:
+
+            objects.append({
+                "id": f"{joint_id}_LABEL",
+                "name": "Joint cut annotation",
+                "layer": "mosaic_annotations",
+                "type": "text",
+                "position_mm": copy.deepcopy(
+                    label_pos
+                ),
+                "text": label,
+                "style": {
+                    "color": "#111111",
+                    "background_color": "#E8B024",
+                    "font_scale": 0.55,
+                    "line_width_px": 1,
+                    "alignment": "center",
+                },
+                "z_index": 40,
+            })
+
+    return objects
+
 
 def build_ewoodx_projector_payload(
     measurement: dict[str, Any],
@@ -224,64 +713,286 @@ def build_ewoodx_projector_payload(
     show_board_contour: bool = True,
     colors: dict[str, str] | None = None,
     raster_projection: dict[str, Any] | None = None,
+    enable_projection_objects: bool = True,
 ) -> dict[str, Any]:
     """
-    Build a complete geometry dictionary compatible with eWoodX
-    ProjectorRenderer and EWoodXProjectorComposer (`ewoodx.projector` topic).
+    Build a complete geometry dictionary compatible with
+    ProjectorRenderer and EWoodXProjectorComposer.
+
+    The existing legacy geometry channels remain supported.
+
+    When enable_projection_objects is True, mosaic-specific
+    guidance is sent through the generic projection object
+    interface instead of duplicating it in the legacy
+    cut and mill channels.
     """
+
     colors = colors or {}
-    proj = mosaic_result["projection_geometry"]
 
-    cut_combined = list(proj.get("cut_geo", []))
-    joint_cut_polys = [jc["points"] for jc in proj.get("joint_cut_lines", []) if jc.get("points")]
-    for jc_poly in joint_cut_polys:
-        cut_combined.append(jc_poly)
+    proj = mosaic_result[
+        "projection_geometry"
+    ]
 
-    mill_combined = list(proj.get("mill_geo", []))
-    # Include tile border and non-joint seam lines in mill/guide channel for calibrated projector
-    for border_poly in proj.get("tile_border", []):
-        mill_combined.append(border_poly)
-    for seam_poly in proj.get("seam_lines", []):
-        if seam_poly not in joint_cut_polys:
-            mill_combined.append(seam_poly)
+    cut_combined = list(
+        proj.get("cut_geo", [])
+    )
+
+    mill_combined = list(
+        proj.get("mill_geo", [])
+    )
+
+    labels_combined = list(
+        proj.get("labels", [])
+    )
+
+    joint_cuts = proj.get(
+        "joint_cut_lines",
+        [],
+    )
+
+    joint_cut_polys = [
+        jc["points"]
+        for jc in joint_cuts
+        if jc.get("points")
+    ]
+
+    projection_objects = []
+
+    if enable_projection_objects:
+
+        # -----------------------------------------------------
+        # Extended mosaic guidance
+        # -----------------------------------------------------
+
+        projection_objects = (
+            build_mosaic_projection_objects(
+                mosaic_result
+            )
+        )
+
+        # Joint labels are already rendered through
+        # projection_objects. Remove only one matching
+        # legacy annotation for each generated joint label.
+        for joint in joint_cuts:
+
+            label = joint.get("label")
+            position = joint.get("label_pos")
+
+            if not label or position is None:
+                continue
+
+            for index, item in enumerate(
+                labels_combined
+            ):
+
+                if (
+                    isinstance(item, dict)
+                    and item.get("text") == label
+                    and item.get("pos") == position
+                ):
+
+                    labels_combined.pop(index)
+                    break
+
+    else:
+
+        # -----------------------------------------------------
+        # Original legacy projection behavior
+        # -----------------------------------------------------
+
+        for jc_poly in joint_cut_polys:
+
+            cut_combined.append(
+                jc_poly
+            )
+
+        for border_poly in proj.get(
+            "tile_border",
+            [],
+        ):
+
+            mill_combined.append(
+                border_poly
+            )
+
+        for seam_poly in proj.get(
+            "seam_lines",
+            [],
+        ):
+
+            if seam_poly not in joint_cut_polys:
+
+                mill_combined.append(
+                    seam_poly
+                )
+
+    # ---------------------------------------------------------
+    # Existing projector payload
+    # ---------------------------------------------------------
 
     payload: dict[str, Any] = {
         "source": "ewoodx_design_projector",
-        "timber_id": measurement.get("timber_id", "N/A"),
-        "length_mm": float(measurement.get("length_mm", 0.0) or 0.0),
-        "width_mm": float(measurement.get("width_mm", 0.0) or 0.0),
-        "thickness_mm": float(
-            measurement.get("thickness_mm", measurement.get("timber_thickness_mm", 0.0)) or 0.0
+
+        "timber_id": measurement.get(
+            "timber_id",
+            "N/A",
         ),
-        "contour_mm": copy.deepcopy(measurement.get("contour_mm", [])) if show_board_contour else [],
-        "holes_mm": copy.deepcopy(measurement.get("holes_mm", [])) if show_board_contour else [],
-        "corners_mm": copy.deepcopy(measurement.get("corners_mm", [])) if show_board_contour else [],
-        "defects": copy.deepcopy(measurement.get("defects", [])) if show_board_contour else [],
+
+        "length_mm": float(
+            measurement.get(
+                "length_mm",
+                0.0,
+            )
+            or 0.0
+        ),
+
+        "width_mm": float(
+            measurement.get(
+                "width_mm",
+                0.0,
+            )
+            or 0.0
+        ),
+
+        "thickness_mm": float(
+            measurement.get(
+                "thickness_mm",
+                measurement.get(
+                    "timber_thickness_mm",
+                    0.0,
+                ),
+            )
+            or 0.0
+        ),
+
+        "contour_mm": (
+            copy.deepcopy(
+                measurement.get(
+                    "contour_mm",
+                    [],
+                )
+            )
+            if show_board_contour
+            else []
+        ),
+
+        "holes_mm": (
+            copy.deepcopy(
+                measurement.get(
+                    "holes_mm",
+                    [],
+                )
+            )
+            if show_board_contour
+            else []
+        ),
+
+        "corners_mm": (
+            copy.deepcopy(
+                measurement.get(
+                    "corners_mm",
+                    [],
+                )
+            )
+            if show_board_contour
+            else []
+        ),
+
+        "defects": (
+            copy.deepcopy(
+                measurement.get(
+                    "defects",
+                    [],
+                )
+            )
+            if show_board_contour
+            else []
+        ),
+
+        # Existing geometry channels.
         "cut_geo": cut_combined,
+
+        # Preserve joint metadata for existing consumers.
         "joint_cut_geo": joint_cut_polys,
+
         "mill_geo": mill_combined,
-        "points_geo": proj.get("points_geo", []),
-        "labels": proj.get("labels", []),
-        "timber_color": colors.get("timber_color", "#FFFFFF"),
-        "cut_color": colors.get("cut_color", "#FF3B30"),
-        "mill_color": colors.get("mill_color", "#00DCFF"),
-        "point_color": colors.get("point_color", "#30D158"),
-        "label_color": colors.get("label_color", "#FFD60A"),
+
+        "points_geo": proj.get(
+            "points_geo",
+            [],
+        ),
+
+        "labels": labels_combined,
+
+        # Existing color properties.
+        "timber_color": colors.get(
+            "timber_color",
+            "#FFFFFF",
+        ),
+
+        "cut_color": colors.get(
+            "cut_color",
+            "#FF3B30",
+        ),
+
+        "mill_color": colors.get(
+            "mill_color",
+            "#00DCFF",
+        ),
+
+        "point_color": colors.get(
+            "point_color",
+            "#30D158",
+        ),
+
+        "label_color": colors.get(
+            "label_color",
+            "#FFD60A",
+        ),
+
+        # Existing styling properties.
         "cut_thickness_px": 3,
         "mill_thickness_px": 2,
         "drill_radius_px": 7,
+
         "mosaic_meta": {
-            "active_tile": mosaic_result.get("active_tile"),
-            "tile_count": len(mosaic_result.get("tiles", [])),
-            "projection_window": mosaic_result.get("projection_window"),
+            "active_tile": mosaic_result.get(
+                "active_tile"
+            ),
+            "tile_count": len(
+                mosaic_result.get(
+                    "tiles",
+                    [],
+                )
+            ),
+            "projection_window": (
+                mosaic_result.get(
+                    "projection_window"
+                )
+            ),
         },
     }
 
-    # Optional design raster for the native physical projector.
-    # Existing GH and vector-only payloads remain unchanged.
+    # ---------------------------------------------------------
+    # New optional projection objects
+    # ---------------------------------------------------------
+
+    if enable_projection_objects:
+
+        payload["projection_objects"] = (
+            projection_objects
+        )
+
+    # ---------------------------------------------------------
+    # Existing optional raster projection
+    # ---------------------------------------------------------
+
     if raster_projection is not None:
-        payload["raster_projection"] = raster_projection
-        
+
+        payload["raster_projection"] = (
+            raster_projection
+        )
+
     return payload
 
 

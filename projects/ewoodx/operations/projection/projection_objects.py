@@ -89,6 +89,18 @@ class ProjectionObjectRenderer:
     MAX_MARKER_RADIUS_PX = 128
     MAX_TEXT_LENGTH = 256
 
+    # Physical geometry limits.
+    MAX_LINE_WIDTH_MM = 1000.0
+    MAX_TEXT_HEIGHT_MM = 1000.0
+
+    # Physical text is generated as a local glyph mask,
+    # then transformed into calibrated projector space.
+    PHYSICAL_TEXT_REFERENCE_HEIGHT_PX = 64
+    MAX_TEXT_MASK_PIXELS = 4000000
+
+    # Resolution of round stroke joins and caps.
+    PHYSICAL_STROKE_CIRCLE_STEPS = 16
+
     MIN_PATTERN_LENGTH_MM = 0.1
 
     def __init__(
@@ -386,6 +398,112 @@ class ProjectionObjectRenderer:
             dtype=np.float64,
         )
 
+    def _physical_stroke_polygons(
+        self,
+        paths: list[np.ndarray],
+        dots: np.ndarray | None,
+        width_mm: float,
+    ) -> list[np.ndarray]:
+        """
+        Generate physical-width stroke geometry in workspace mm.
+
+        Each segment becomes a rectangular polygon.
+        Circular joins and caps connect adjacent segments.
+
+        The complete geometry is subsequently transformed
+        through the existing calibrated projector mapping.
+        """
+
+        radius = width_mm * 0.5
+        polygons = []
+        total_points = 0
+
+        angles = np.linspace(
+            0.0,
+            2.0 * math.pi,
+            self.PHYSICAL_STROKE_CIRCLE_STEPS,
+            endpoint=False,
+        )
+
+        circle_offsets = radius * np.column_stack((
+            np.cos(angles),
+            np.sin(angles),
+        ))
+
+        def append_polygon(polygon):
+
+            nonlocal total_points
+
+            total_points += len(polygon)
+
+            if (
+                total_points > self.MAX_TOTAL_POINTS
+                or len(polygons) >= self.MAX_GENERATED_SEGMENTS
+            ):
+
+                raise ValueError(
+                    "Physical stroke exceeds geometry limits."
+                )
+
+            polygons.append(
+                np.asarray(
+                    polygon,
+                    dtype=np.float64,
+                )
+            )
+
+        for path in paths:
+
+            if len(path) < 2:
+                continue
+
+            for p0, p1 in zip(
+                path[:-1],
+                path[1:],
+            ):
+
+                vector = p1 - p0
+
+                length = float(
+                    np.linalg.norm(vector)
+                )
+
+                if length <= 1e-8:
+                    continue
+
+                direction = vector / length
+
+                normal = radius * np.array([
+                    -direction[1],
+                    direction[0],
+                ])
+
+                append_polygon([
+                    p0 + normal,
+                    p1 + normal,
+                    p1 - normal,
+                    p0 - normal,
+                ])
+
+            # Rounded joins and endpoints.
+            for point in path:
+
+                append_polygon(
+                    circle_offsets + point
+                )
+
+        # A dotted physical stroke consists of circles
+        # whose diameters match the supplied width_mm.
+        if dots is not None:
+
+            for point in dots:
+
+                append_polygon(
+                    circle_offsets + point
+                )
+
+        return polygons
+
     def _prepare_stroke(
         self,
         points: np.ndarray,
@@ -450,6 +568,37 @@ class ProjectionObjectRenderer:
             raise ValueError(
                 f"Unsupported line style: {line_style}"
             )
+
+        # -----------------------------------------------------
+        # Optional physical stroke width
+        # -----------------------------------------------------
+        # Physical width takes priority when supplied.
+        # Otherwise, preserve the existing pixel-based stroke.
+
+        physical_width = style.get("line_width_mm")
+
+        if physical_width is not None:
+
+            width_mm = self._number(
+                physical_width,
+                minimum=0.001,
+                maximum=self.MAX_LINE_WIDTH_MM,
+            )
+
+            command["stroke_polygons"] = (
+                self._physical_stroke_polygons(
+                    paths=command["paths"],
+                    dots=command["dots"],
+                    width_mm=width_mm,
+                )
+            )
+
+            command["line_width_mm"] = width_mm
+
+            # Physical polygons replace the original
+            # pixel-based centerline drawing commands.
+            command["paths"] = []
+            command["dots"] = None
 
         return command
 
@@ -816,6 +965,174 @@ class ProjectionObjectRenderer:
             ),
         }
 
+    def _prepare_physical_text(
+        self,
+        command: dict,
+        style: dict,
+    ) -> dict:
+        """
+        Prepare a text mask with a physical character height.
+
+        The mask is cached in local text coordinates.
+        Physical positioning and projector calibration
+        are applied during rendering.
+
+        Text position represents the baseline anchor.
+
+        Rotation is expressed in workspace coordinates:
+            +X right
+            +Y down
+            Positive rotation toward +Y
+        """
+
+        height_mm = self._number(
+            style["text_height_mm"],
+            minimum=0.1,
+            maximum=self.MAX_TEXT_HEIGHT_MM,
+        )
+
+        rotation_deg = self._number(
+            style.get("rotation_deg", 0.0)
+        ) % 360.0
+
+        text = command["text"]
+
+        if not text:
+            return command
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+
+        stroke_width = command["width"]
+
+        reference_height = (
+            self.PHYSICAL_TEXT_REFERENCE_HEIGHT_PX
+        )
+
+        reference_scale = (
+            cv2.getFontScaleFromHeight(
+                font,
+                reference_height,
+                stroke_width,
+            )
+        )
+
+        (text_width, text_height), baseline = (
+            cv2.getTextSize(
+                text,
+                font,
+                reference_scale,
+                stroke_width,
+            )
+        )
+
+        padding = max(
+            4,
+            stroke_width + 2,
+        )
+
+        mask_width = (
+            text_width + padding * 2 + 1
+        )
+
+        mask_height = (
+            text_height
+            + baseline
+            + padding * 2
+            + 1
+        )
+
+        if (
+            mask_width * mask_height
+            > self.MAX_TEXT_MASK_PIXELS
+        ):
+
+            raise ValueError(
+                "Physical text mask exceeds size limit."
+            )
+
+        mask = np.zeros(
+            (mask_height, mask_width),
+            dtype=np.uint8,
+        )
+
+        baseline_x = padding
+
+        baseline_y = (
+            padding + text_height
+        )
+
+        cv2.putText(
+            mask,
+            text,
+            (baseline_x, baseline_y),
+            font,
+            reference_scale,
+            255,
+            stroke_width,
+            cv2.LINE_AA,
+        )
+
+        mm_per_pixel = (
+            height_mm / max(1, text_height)
+        )
+
+        alignment = command["alignment"]
+
+        anchor_x = float(baseline_x)
+
+        if alignment == "center":
+
+            anchor_x += text_width * 0.5
+
+        elif alignment == "right":
+
+            anchor_x += text_width
+
+        anchor_y = float(baseline_y)
+
+        source_corners = np.array([
+            [0.0, 0.0],
+            [mask_width - 1.0, 0.0],
+            [
+                mask_width - 1.0,
+                mask_height - 1.0,
+            ],
+            [0.0, mask_height - 1.0],
+        ], dtype=np.float64)
+
+        local_corners = (
+            source_corners
+            - np.array([anchor_x, anchor_y])
+        ) * mm_per_pixel
+
+        angle = math.radians(rotation_deg)
+
+        rotation = np.array([
+            [
+                math.cos(angle),
+                -math.sin(angle),
+            ],
+            [
+                math.sin(angle),
+                math.cos(angle),
+            ],
+        ], dtype=np.float64)
+
+        world_corners = (
+            local_corners @ rotation.T
+            + command["position"]
+        )
+
+        command["physical_text"] = {
+            "mask": mask,
+            "source_corners": source_corners,
+            "world_corners": world_corners,
+            "text_height_mm": height_mm,
+            "rotation_deg": rotation_deg,
+        }
+
+        return command
+
     def _prepare_text(
         self,
         item: dict,
@@ -847,18 +1164,25 @@ class ProjectionObjectRenderer:
             "center",
             "right",
         ):
-            raise ValueError("Unsupported text alignment.")
+            raise ValueError(
+                "Unsupported text alignment."
+            )
 
-        background = style.get("background_color")
+        background = style.get(
+            "background_color"
+        )
 
-        return {
+        command = {
             "kind": "text",
             "position": self._position(
                 item.get("position_mm")
             ),
             "text": text,
             "color": self._color(
-                style.get("color", self.DEFAULT_COLOR)
+                style.get(
+                    "color",
+                    self.DEFAULT_COLOR,
+                )
             ),
             "background": (
                 self._color(background)
@@ -878,6 +1202,18 @@ class ProjectionObjectRenderer:
             ),
             "alignment": alignment,
         }
+
+        # Optional physical text height.
+        # If omitted, preserve the existing text renderer.
+
+        if style.get("text_height_mm") is not None:
+
+            command = self._prepare_physical_text(
+                command,
+                style,
+            )
+
+        return command
 
     def _prepare_arrow(
         self,
@@ -1070,6 +1406,13 @@ class ProjectionObjectRenderer:
             for ring in command.get("rings", [])
         )
 
+        count += sum(
+            len(polygon)
+            for polygon in command.get(
+                "stroke_polygons", []
+            )
+        )
+
         dots = command.get("dots")
 
         if dots is not None:
@@ -1077,6 +1420,16 @@ class ProjectionObjectRenderer:
 
         if "position" in command:
             count += 1
+
+        physical_text = command.get(
+            "physical_text"
+        )
+
+        if physical_text is not None:
+
+            count += len(
+                physical_text["world_corners"]
+            )
 
         return count
 
@@ -1131,6 +1484,7 @@ class ProjectionObjectRenderer:
 
         prepared = []
         total_points = 0
+        total_text_mask_pixels = 0
 
         for index, item in enumerate(objects):
 
@@ -1156,6 +1510,30 @@ class ProjectionObjectRenderer:
                     )
 
                     break
+
+                text_mask_pixels = sum(
+                    command["physical_text"]["mask"].size
+                    for command in result["commands"]
+                    if command.get("physical_text")
+                    is not None
+                )
+
+                if (
+                    total_text_mask_pixels
+                    + text_mask_pixels
+                    > self.MAX_TEXT_MASK_PIXELS * 4
+                ):
+
+                    self._warn_once(
+                        "Total physical text cache "
+                        "exceeds limit."
+                    )
+
+                    continue
+
+                total_text_mask_pixels += (
+                    text_mask_pixels
+                )
 
                 total_points += point_count
 
@@ -1229,6 +1607,59 @@ class ProjectionObjectRenderer:
         command,
         project,
     ) -> None:
+
+        # -----------------------------------------------------
+        # Physical-width geometry
+        # -----------------------------------------------------
+
+        stroke_polygons = command.get(
+            "stroke_polygons"
+        )
+
+        if stroke_polygons is not None:
+
+            if not stroke_polygons:
+                return
+
+            lengths = [
+                len(polygon)
+                for polygon in stroke_polygons
+            ]
+
+            projected = project(
+                np.concatenate(
+                    stroke_polygons,
+                    axis=0,
+                )
+            )
+
+            indices = np.cumsum(lengths)[:-1]
+
+            contours = np.split(
+                projected,
+                indices,
+            )
+
+            # Draw individually so overlapping joins and
+            # caps form a union, rather than producing
+            # even-odd cancellation between polygons.
+            for contour in contours:
+
+                if len(contour) < 3:
+                    continue
+
+                cv2.fillConvexPoly(
+                    canvas,
+                    self._cv_path(contour),
+                    command["color"],
+                    lineType=cv2.LINE_AA,
+                )
+
+            return
+
+        # -----------------------------------------------------
+        # Existing pixel-width geometry
+        # -----------------------------------------------------
 
         paths = command.get("paths", [])
 
@@ -1477,6 +1908,149 @@ class ProjectionObjectRenderer:
             line_type=cv2.LINE_AA,
         )
 
+    def _draw_physical_text(
+        self,
+        canvas,
+        command,
+        project,
+    ) -> None:
+        """
+        Project a prepared physical text mask.
+
+        Only the visible bounding region of the projected
+        text is allocated for perspective warping.
+        """
+
+        physical = command.get(
+            "physical_text"
+        )
+
+        if physical is None:
+            return
+
+        mask = physical["mask"]
+
+        source_corners = np.asarray(
+            physical["source_corners"],
+            dtype=np.float32,
+        )
+
+        destination = np.asarray(
+            project(
+                physical["world_corners"]
+            ),
+            dtype=np.float32,
+        )
+
+        if not np.isfinite(destination).all():
+            return
+
+        # Skip degenerate projected text.
+        if abs(
+            cv2.contourArea(destination)
+        ) < 1.0:
+            return
+
+        canvas_height, canvas_width = (
+            canvas.shape[:2]
+        )
+
+        x0 = max(
+            0,
+            int(np.floor(
+                destination[:, 0].min()
+            )) - 1,
+        )
+
+        y0 = max(
+            0,
+            int(np.floor(
+                destination[:, 1].min()
+            )) - 1,
+        )
+
+        x1 = min(
+            canvas_width,
+            int(np.ceil(
+                destination[:, 0].max()
+            )) + 2,
+        )
+
+        y1 = min(
+            canvas_height,
+            int(np.ceil(
+                destination[:, 1].max()
+            )) + 2,
+        )
+
+        if x1 <= x0 or y1 <= y0:
+            return
+
+        roi_width = x1 - x0
+        roi_height = y1 - y0
+
+        local_destination = (
+            destination
+            - np.array(
+                [x0, y0],
+                dtype=np.float32,
+            )
+        )
+
+        matrix = cv2.getPerspectiveTransform(
+            source_corners,
+            local_destination,
+        )
+
+        if not np.isfinite(matrix).all():
+            return
+
+        warped_mask = cv2.warpPerspective(
+            mask,
+            matrix,
+            (roi_width, roi_height),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+
+        roi = canvas[
+            y0:y1,
+            x0:x1,
+        ]
+
+        background = command["background"]
+
+        if background is not None:
+
+            background_mask = np.zeros(
+                (roi_height, roi_width),
+                dtype=np.uint8,
+            )
+
+            cv2.fillConvexPoly(
+                background_mask,
+                np.round(
+                    local_destination
+                ).astype(np.int32),
+                255,
+                lineType=cv2.LINE_8,
+            )
+
+            self._composite_color(
+                roi,
+                background_mask,
+                background,
+                1.0,
+            )
+
+        self._composite_color(
+            roi,
+            warped_mask,
+            command["color"],
+            1.0,
+        )
+
     def _draw_text(
         self,
         canvas,
@@ -1489,6 +2063,18 @@ class ProjectionObjectRenderer:
         if not text:
             return
 
+        # Physical text uses calibrated workspace geometry.
+        if command.get("physical_text") is not None:
+
+            self._draw_physical_text(
+                canvas,
+                command,
+                project,
+            )
+
+            return
+
+        # Existing pixel-based text renderer.
         x, y = self._xy(
             project([command["position"]])[0]
         )
