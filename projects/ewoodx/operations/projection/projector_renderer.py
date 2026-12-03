@@ -44,6 +44,10 @@ from projects.ewoodx.operations.projection.projector_geometry import (
     ProjectorGeometry,
 )
 
+from projects.ewoodx.operations.projection.projection_objects import (
+    ProjectionObjectRenderer,
+)
+
 
 class ProjectorRenderer:
 
@@ -65,6 +69,11 @@ class ProjectorRenderer:
     ) -> None:
 
         self.geometry = geometry
+
+        # Optional generic projection object renderer.
+        self.object_renderer = ProjectionObjectRenderer(
+            geometry=self.geometry,
+        )
 
         self.offset_x_mm = 0.0
         self.offset_y_mm = 0.0
@@ -857,6 +866,26 @@ class ProjectorRenderer:
                 canvas=canvas,
                 raster=raster_projection,
                 thickness_mm=thickness_mm,
+            )
+
+        # ---------------------------------------------------------
+        # Optional generic projection objects
+        # ---------------------------------------------------------
+        # Render additional styled geometry independently of
+        # the existing cut, mill, drill and label channels.
+
+        projection_objects = data.get(
+            "projection_objects"
+        )
+
+        if projection_objects is not None:
+
+            self.object_renderer.render(
+                canvas=canvas,
+                objects=projection_objects,
+                thickness_mm=thickness_mm,
+                offset_x_mm=self.offset_x_mm,
+                offset_y_mm=self.offset_y_mm,
             )
 
         # ---------------------------------------------------------
