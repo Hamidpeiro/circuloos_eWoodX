@@ -33,6 +33,12 @@ from projects.ewoodx.operations.design.design_parsers import (
     ParsedDesign,
 )
 
+from projects.ewoodx.operations.design.projection_styles import (
+    transform_source_style,
+    make_clipped_polyline_record,
+    make_position_record,
+)
+
 
 MAX_GRID_DIM = 12
 
@@ -1624,6 +1630,7 @@ class MosaicEngine:
                     "mill_geo": [],
                     "points_geo": [],
                     "labels": [],
+                    "styled_geometry": [],
                     "tile_border": [],
                     "seam_lines": [],
                     "joint_cut_lines": [],
@@ -1660,39 +1667,157 @@ class MosaicEngine:
                 for p in pl["points"]
             ]
             world_polylines.append({
-                "id": str(pl.get("id") or f"E{idx_pl + 1:04d}"),
+                "id": str(
+                    pl.get("id")
+                    or f"E{idx_pl + 1:04d}"
+                ),
+
                 "points": pts,
                 "closed": pl["closed"],
                 "layer": pl["layer"],
                 "role": role,
                 "color": color,
+
+                "name": pl.get("name"),
+                "part_id": pl.get("part_id"),
+                "part_name": pl.get("part_name"),
+
+                "source_style": transform_source_style(
+                    source_style=pl.get(
+                        "source_style"
+                    ),
+                    scale=s,
+                    rotation_deg=transform.rotation_deg,
+                    flip_x=transform.flip_x,
+                    flip_y=transform.flip_y,
+                ),
             })
 
         world_points: list[dict[str, Any]] = []
-        for pt in design.points:
-            layer_info = layer_map.get(pt["layer"])
-            if layer_info is not None and not layer_info.get("visible", True):
+
+        for idx_pt, pt in enumerate(
+            design.points
+        ):
+
+            layer_info = layer_map.get(
+                pt["layer"]
+            )
+
+            if (
+                layer_info is not None
+                and not layer_info.get(
+                    "visible",
+                    True,
+                )
+            ):
+
                 continue
+
             world_points.append({
-                "pos": transform_point(
-                    pt["pos"][0], pt["pos"][1], design.base_width_mm, design.base_height_mm, s, transform
+                "id": str(
+                    pt.get("id")
+                    or f"P{idx_pt + 1:04d}"
                 ),
+
+                "pos": transform_point(
+                    pt["pos"][0],
+                    pt["pos"][1],
+                    design.base_width_mm,
+                    design.base_height_mm,
+                    s,
+                    transform,
+                ),
+
                 "layer": pt["layer"],
-                "color": layer_info.get("color", pt["color"]) if layer_info else pt["color"],
+
+                "role": "points",
+
+                "color": (
+                    layer_info.get(
+                        "color",
+                        pt["color"],
+                    )
+                    if layer_info
+                    else pt["color"]
+                ),
+
+                "name": pt.get("name"),
+                "part_id": pt.get("part_id"),
+                "part_name": pt.get("part_name"),
+
+                "source_style": transform_source_style(
+                    source_style=pt.get(
+                        "source_style"
+                    ),
+                    scale=s,
+                    rotation_deg=transform.rotation_deg,
+                    flip_x=transform.flip_x,
+                    flip_y=transform.flip_y,
+                ),
             })
 
         world_labels: list[dict[str, Any]] = []
-        for lb in design.labels:
-            layer_info = layer_map.get(lb["layer"])
-            if layer_info is not None and not layer_info.get("visible", True):
+
+        for idx_lb, lb in enumerate(
+            design.labels
+        ):
+
+            layer_info = layer_map.get(
+                lb["layer"]
+            )
+
+            if (
+                layer_info is not None
+                and not layer_info.get(
+                    "visible",
+                    True,
+                )
+            ):
+
                 continue
+
             world_labels.append({
-                "text": lb["text"],
-                "pos": transform_point(
-                    lb["pos"][0], lb["pos"][1], design.base_width_mm, design.base_height_mm, s, transform
+                "id": str(
+                    lb.get("id")
+                    or f"L{idx_lb + 1:04d}"
                 ),
+
+                "text": lb["text"],
+
+                "pos": transform_point(
+                    lb["pos"][0],
+                    lb["pos"][1],
+                    design.base_width_mm,
+                    design.base_height_mm,
+                    s,
+                    transform,
+                ),
+
                 "layer": lb["layer"],
-                "color": layer_info.get("color", lb["color"]) if layer_info else lb["color"],
+                "role": "reference",
+
+                "color": (
+                    layer_info.get(
+                        "color",
+                        lb["color"],
+                    )
+                    if layer_info
+                    else lb["color"]
+                ),
+
+                "name": lb.get("name"),
+                "part_id": lb.get("part_id"),
+                "part_name": lb.get("part_name"),
+
+                "source_style": transform_source_style(
+                    source_style=lb.get(
+                        "source_style"
+                    ),
+                    scale=s,
+                    rotation_deg=transform.rotation_deg,
+                    flip_x=transform.flip_x,
+                    flip_y=transform.flip_y,
+                ),
             })
 
         # Map completed regions into current workspace mm so canvas hatches them over the drawing!
@@ -1801,6 +1926,9 @@ class MosaicEngine:
         mill_geo: list[list[list[float]]] = []
         points_geo: list[list[float]] = []
         labels_out: list[dict[str, Any]] = []
+        # Parallel styled geometry collection.
+        # Legacy projection lists remain unchanged.
+        styled_geometry: list[dict[str, Any]] = []
         tile_border: list[list[list[float]]] = []
         seam_lines: list[list[list[float]]] = []
         active_tile: dict[str, Any] | None = None
@@ -1838,31 +1966,146 @@ class MosaicEngine:
                 prior_regions_world=prior_regions_world,
             )
 
-            # 2. Clip drawing geometry to (Active Board MINUS Prior Completed Boards) so operator
-            #    only cuts the net new piece and sees a razor-sharp trim boundary at the joint cut line!
+            # Clip drawing geometry to the active board,
+            # excluding previously completed regions.
+
             for pl in world_polylines:
-                clipped_list = clip_polyline_in_minus_out(pl["points"], board_contours_mm, prior_polys_world)
-                for seg in clipped_list:
-                    rounded = [[round(p[0], 2), round(p[1], 2)] for p in seg]
+
+                clipped_list = (
+                    clip_polyline_in_minus_out(
+                        pl["points"],
+                        board_contours_mm,
+                        prior_polys_world,
+                    )
+                )
+
+                for fragment_index, seg in enumerate(
+                    clipped_list,
+                    start=1,
+                ):
+
+                    rounded = [
+                        [
+                            round(p[0], 2),
+                            round(p[1], 2),
+                        ]
+                        for p in seg
+                    ]
+
                     if pl["role"] == "mill":
+
+                        channel = "mill_geo"
+                        legacy_index = len(mill_geo)
+
                         mill_geo.append(rounded)
+
                     else:
+
+                        channel = "cut_geo"
+                        legacy_index = len(cut_geo)
+
                         cut_geo.append(rounded)
 
+                    record = (
+                        make_clipped_polyline_record(
+                            source=pl,
+                            points_mm=rounded,
+                            fragment_index=fragment_index,
+                            unshifted_points_mm=seg,
+                        )
+                    )
+
+                    record["legacy_channel"] = channel
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
+
             for pt in world_points:
-                in_b = any(point_in_polygon(pt["pos"][0], pt["pos"][1], poly) for poly in board_contours_mm)
-                in_p = any(point_in_polygon(pt["pos"][0], pt["pos"][1], poly) for poly in prior_polys_world)
+
+                in_b = any(
+                    point_in_polygon(
+                        pt["pos"][0],
+                        pt["pos"][1],
+                        poly,
+                    )
+                    for poly in board_contours_mm
+                )
+
+                in_p = any(
+                    point_in_polygon(
+                        pt["pos"][0],
+                        pt["pos"][1],
+                        poly,
+                    )
+                    for poly in prior_polys_world
+                )
+
                 if in_b and not in_p:
-                    points_geo.append([round(pt["pos"][0], 2), round(pt["pos"][1], 2)])
+
+                    position = [
+                        round(pt["pos"][0], 2),
+                        round(pt["pos"][1], 2),
+                    ]
+
+                    legacy_index = len(points_geo)
+
+                    points_geo.append(position)
+
+                    record = make_position_record(
+                        source=pt,
+                        position_mm=position,
+                        kind="point",
+                    )
+
+                    record["legacy_channel"] = "points_geo"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
 
             for lb in world_labels:
-                in_b = any(point_in_polygon(lb["pos"][0], lb["pos"][1], poly) for poly in board_contours_mm)
-                in_p = any(point_in_polygon(lb["pos"][0], lb["pos"][1], poly) for poly in prior_polys_world)
+
+                in_b = any(
+                    point_in_polygon(
+                        lb["pos"][0],
+                        lb["pos"][1],
+                        poly,
+                    )
+                    for poly in board_contours_mm
+                )
+
+                in_p = any(
+                    point_in_polygon(
+                        lb["pos"][0],
+                        lb["pos"][1],
+                        poly,
+                    )
+                    for poly in prior_polys_world
+                )
+
                 if in_b and not in_p:
+
+                    position = [
+                        round(lb["pos"][0], 2),
+                        round(lb["pos"][1], 2),
+                    ]
+
+                    legacy_index = len(labels_out)
+
                     labels_out.append({
                         "text": lb["text"],
-                        "pos": [round(lb["pos"][0], 2), round(lb["pos"][1], 2)],
+                        "pos": position,
                     })
+
+                    record = make_position_record(
+                        source=lb,
+                        position_mm=position,
+                        kind="text",
+                    )
+
+                    record["legacy_channel"] = "labels"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
 
             # Expose joint cut lines also in seam_lines & labels for projector / OpenCV compatibility
             for jc in joint_cut_lines:
@@ -1972,20 +2215,113 @@ class MosaicEngine:
                 return [round(pt[0] + shift_x, 2), round(pt[1] + shift_y, 2)]
 
             for pl in world_polylines:
-                for seg in clip_polyline_to_rect(pl["points"], tx0, ty0, tx1, ty1):
-                    mapped = [map_pt(p) for p in seg]
+
+                clipped_segments = (
+                    clip_polyline_to_rect(
+                        pl["points"],
+                        tx0,
+                        ty0,
+                        tx1,
+                        ty1,
+                    )
+                )
+
+                for fragment_index, seg in enumerate(
+                    clipped_segments,
+                    start=1,
+                ):
+
+                    mapped = [
+                        map_pt(p)
+                        for p in seg
+                    ]
+
                     if pl["role"] == "mill":
+
+                        channel = "mill_geo"
+                        legacy_index = len(mill_geo)
+
                         mill_geo.append(mapped)
+
                     else:
+
+                        channel = "cut_geo"
+                        legacy_index = len(cut_geo)
+
                         cut_geo.append(mapped)
 
+                    record = (
+                        make_clipped_polyline_record(
+                            source=pl,
+                            points_mm=mapped,
+                            fragment_index=fragment_index,
+                            unshifted_points_mm=seg,
+                        )
+                    )
+
+                    record["legacy_channel"] = channel
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
+
             for pt in world_points:
-                if point_in_rect(pt["pos"][0], pt["pos"][1], tx0, ty0, tx1, ty1):
-                    points_geo.append(map_pt(pt["pos"]))
+
+                if point_in_rect(
+                    pt["pos"][0],
+                    pt["pos"][1],
+                    tx0,
+                    ty0,
+                    tx1,
+                    ty1,
+                ):
+
+                    position = map_pt(pt["pos"])
+
+                    legacy_index = len(points_geo)
+
+                    points_geo.append(position)
+
+                    record = make_position_record(
+                        source=pt,
+                        position_mm=position,
+                        kind="point",
+                    )
+
+                    record["legacy_channel"] = "points_geo"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
 
             for lb in world_labels:
-                if point_in_rect(lb["pos"][0], lb["pos"][1], tx0, ty0, tx1, ty1):
-                    labels_out.append({"text": lb["text"], "pos": map_pt(lb["pos"])})
+
+                if point_in_rect(
+                    lb["pos"][0],
+                    lb["pos"][1],
+                    tx0,
+                    ty0,
+                    tx1,
+                    ty1,
+                ):
+
+                    position = map_pt(lb["pos"])
+
+                    legacy_index = len(labels_out)
+
+                    labels_out.append({
+                        "text": lb["text"],
+                        "pos": position,
+                    })
+
+                    record = make_position_record(
+                        source=lb,
+                        position_mm=position,
+                        kind="text",
+                    )
+
+                    record["legacy_channel"] = "labels"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
 
             px0, py0, px1, py1 = proj_win["x0"], proj_win["y0"], proj_win["x1"], proj_win["y1"]
             if mosaic_cfg.show_tile_border:
@@ -2033,19 +2369,121 @@ class MosaicEngine:
                 else None
             )
             for pl in world_polylines:
-                segs = clip_polyline_to_rect(pl["points"], *clip_rect) if clip_rect is not None else [pl["points"]]
-                for seg in segs:
-                    rounded = [[round(p[0], 2), round(p[1], 2)] for p in seg]
+
+                segs = (
+                    clip_polyline_to_rect(
+                        pl["points"],
+                        *clip_rect,
+                    )
+                    if clip_rect is not None
+                    else [pl["points"]]
+                )
+
+                for fragment_index, seg in enumerate(
+                    segs,
+                    start=1,
+                ):
+
+                    rounded = [
+                        [
+                            round(p[0], 2),
+                            round(p[1], 2),
+                        ]
+                        for p in seg
+                    ]
+
                     if pl["role"] == "mill":
+
+                        channel = "mill_geo"
+                        legacy_index = len(mill_geo)
+
                         mill_geo.append(rounded)
+
                     else:
+
+                        channel = "cut_geo"
+                        legacy_index = len(cut_geo)
+
                         cut_geo.append(rounded)
+
+                    record = (
+                        make_clipped_polyline_record(
+                            source=pl,
+                            points_mm=rounded,
+                            fragment_index=fragment_index,
+                            unshifted_points_mm=seg,
+                        )
+                    )
+
+                    record["legacy_channel"] = channel
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
+
             for pt in world_points:
-                if clip_rect is None or point_in_rect(pt["pos"][0], pt["pos"][1], *clip_rect):
-                    points_geo.append([round(pt["pos"][0], 2), round(pt["pos"][1], 2)])
+
+                if (
+                    clip_rect is None
+                    or point_in_rect(
+                        pt["pos"][0],
+                        pt["pos"][1],
+                        *clip_rect,
+                    )
+                ):
+
+                    position = [
+                        round(pt["pos"][0], 2),
+                        round(pt["pos"][1], 2),
+                    ]
+
+                    legacy_index = len(points_geo)
+
+                    points_geo.append(position)
+
+                    record = make_position_record(
+                        source=pt,
+                        position_mm=position,
+                        kind="point",
+                    )
+
+                    record["legacy_channel"] = "points_geo"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
+
             for lb in world_labels:
-                if clip_rect is None or point_in_rect(lb["pos"][0], lb["pos"][1], *clip_rect):
-                    labels_out.append({"text": lb["text"], "pos": [round(lb["pos"][0], 2), round(lb["pos"][1], 2)]})
+
+                if (
+                    clip_rect is None
+                    or point_in_rect(
+                        lb["pos"][0],
+                        lb["pos"][1],
+                        *clip_rect,
+                    )
+                ):
+
+                    position = [
+                        round(lb["pos"][0], 2),
+                        round(lb["pos"][1], 2),
+                    ]
+
+                    legacy_index = len(labels_out)
+
+                    labels_out.append({
+                        "text": lb["text"],
+                        "pos": position,
+                    })
+
+                    record = make_position_record(
+                        source=lb,
+                        position_mm=position,
+                        kind="text",
+                    )
+
+                    record["legacy_channel"] = "labels"
+                    record["legacy_index"] = legacy_index
+
+                    styled_geometry.append(record)
 
         raster_transform = None
         if design.has_raster:
@@ -2113,6 +2551,8 @@ class MosaicEngine:
                 "mill_geo": mill_geo,
                 "points_geo": points_geo,
                 "labels": labels_out,
+
+                "styled_geometry": styled_geometry,
                 "tile_border": tile_border,
                 "seam_lines": seam_lines,
                 "joint_cut_lines": joint_cut_lines,

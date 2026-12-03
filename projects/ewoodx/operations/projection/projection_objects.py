@@ -279,6 +279,7 @@ class ProjectionObjectRenderer:
         self,
         points: np.ndarray,
         pattern: list[float],
+        phase_mm: float = 0.0,
     ) -> list[np.ndarray]:
         """
         Generate dash segments in workspace coordinates.
@@ -289,7 +290,22 @@ class ProjectionObjectRenderer:
         segments = []
 
         pattern_index = 0
-        remaining = pattern[0]
+
+        cycle_length = sum(pattern)
+
+        phase = float(phase_mm) % cycle_length
+
+        while phase >= pattern[pattern_index]:
+
+            phase -= pattern[pattern_index]
+
+            pattern_index = (
+                pattern_index + 1
+            ) % len(pattern)
+
+        remaining = (
+            pattern[pattern_index] - phase
+        )
 
         iterations = 0
 
@@ -358,6 +374,7 @@ class ProjectionObjectRenderer:
         self,
         points: np.ndarray,
         spacing_mm: float,
+        phase_mm: float = 0.0,
     ) -> np.ndarray:
         """
         Generate regularly spaced points along a polyline.
@@ -365,9 +382,17 @@ class ProjectionObjectRenderer:
         Spacing remains continuous across vertices.
         """
 
-        dots = [points[0].copy()]
+        phase = float(phase_mm) % spacing_mm
 
-        remaining = spacing_mm
+        if phase <= 1e-8:
+
+            dots = [points[0].copy()]
+            remaining = spacing_mm
+
+        else:
+
+            dots = []
+            remaining = spacing_mm - phase
 
         for p0, p1 in zip(points[:-1], points[1:]):
 
@@ -396,7 +421,7 @@ class ProjectionObjectRenderer:
         return np.asarray(
             dots,
             dtype=np.float64,
-        )
+        ).reshape(-1, 2)
 
     def _physical_stroke_polygons(
         self,
@@ -543,9 +568,17 @@ class ProjectionObjectRenderer:
 
         elif line_style == "dashed":
 
+            phase = self._number(
+                style.get(
+                    "dash_phase_mm",
+                    0.0,
+                )
+            )
+
             command["paths"] = self._dashed_segments(
                 points,
                 self._dash_pattern(style),
+                phase_mm=phase,
             )
 
         elif line_style == "dotted":
@@ -558,9 +591,17 @@ class ProjectionObjectRenderer:
                 minimum=self.MIN_PATTERN_LENGTH_MM,
             )
 
+            phase = self._number(
+                style.get(
+                    "dot_phase_mm",
+                    0.0,
+                )
+            )
+
             command["dots"] = self._dotted_positions(
                 points,
                 spacing,
+                phase_mm=phase,
             )
 
         else:

@@ -64,6 +64,12 @@ from projects.ewoodx.operations.design.sample_scenarios import (
     get_builtin_board_scenarios,
     make_custom_board_measurement,
 )
+
+from projects.ewoodx.operations.design.projection_styles import (
+    DEFAULT_PROJECTION_STYLE,
+    normalize_projection_style,
+)
+
 from projects.ewoodx.operations.design.sandbox_runtime import (
     EWoodXSandbox,
 )
@@ -124,6 +130,7 @@ class ProjectorDisplayRequest(BaseModel):
     raster_mode: str | None = None
     raster_opacity: float | None = None
     line_width_px: float | None = None
+    projection_style: dict[str, Any] | None = None
 
 
 class LayerUpdateRequest(BaseModel):
@@ -339,6 +346,9 @@ class EWoodXDesignComposer:
             "raster_mode": "invert_high_contrast",
             "raster_opacity": 0.9,
             "line_width_px": 2.5,
+            "projection_style": copy.deepcopy(
+                DEFAULT_PROJECTION_STYLE
+            ),
         }
 
         self.revision: int = 0
@@ -536,13 +546,21 @@ class EWoodXDesignComposer:
         ewoodx_payload = build_ewoodx_projector_payload(
             measurement=self.measurement,
             mosaic_result=mosaic_result,
+
             show_board_contour=bool(
                 self.projector_display.get(
                     "show_board_contour",
                     True,
                 )
             ),
+
             raster_projection=raster_projection,
+
+            projection_style=(
+                self.projector_display.get(
+                    "projection_style"
+                )
+            ),
         )
 
         return {
@@ -575,6 +593,12 @@ class EWoodXDesignComposer:
                 "points": len(ewoodx_payload["points_geo"]),
                 "labels": len(ewoodx_payload["labels"]),
                 "thickness_mm": ewoodx_payload["thickness_mm"],
+                "projection_object_count": len(
+                    ewoodx_payload.get(
+                        "projection_objects",
+                        [],
+                    )
+                ),
             },
         }, ewoodx_payload
 
@@ -1753,6 +1777,25 @@ class EWoodXDesignComposer:
                 val = getattr(req, field_name)
                 if val is not None:
                     self.projector_display[field_name] = val
+
+            if req.projection_style is not None:
+
+                current_style = copy.deepcopy(
+                    self.projector_display.get(
+                        "projection_style",
+                        DEFAULT_PROJECTION_STYLE,
+                    )
+                )
+
+                current_style.update(
+                    req.projection_style
+                )
+
+                self.projector_display[
+                    "projection_style"
+                ] = normalize_projection_style(
+                    current_style
+                )
         return self._notify_change()
 
     def get_processed_raster_png(self, mode: str = "original") -> bytes:

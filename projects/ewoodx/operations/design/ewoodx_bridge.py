@@ -41,6 +41,12 @@ from projects.ewoodx.config.sensing import (
 from projects.ewoodx.operations.projection.projector_geometry import (
     ProjectorGeometry,
 )
+
+from projects.ewoodx.operations.design.projection_styles import (
+    normalize_projection_style,
+    build_design_projection_object,
+)
+
 from projects.ewoodx.operations.streaming.stream_common import (
     MEASUREMENT,
     PROJECTOR,
@@ -706,6 +712,126 @@ def build_mosaic_projection_objects(
 
     return objects
 
+def resolve_design_projection_objects(
+    projection: dict[str, Any],
+    settings: dict[str, Any] | None = None,
+    colors: dict[str, str] | None = None,
+) -> tuple[
+    list[dict[str, Any]],
+    dict[str, set[int]],
+]:
+    """
+    Convert clipped design records into effective
+    generic projection objects.
+
+    Return the exact legacy geometry indices that
+    are replaced by the generic objects.
+
+    Geometry without an active source-style override
+    remains in the legacy channels.
+    """
+
+    settings = normalize_projection_style(
+        settings
+    )
+
+    colors = colors or {}
+
+    objects = []
+
+    replaced = {
+        "cut_geo": set(),
+        "mill_geo": set(),
+        "points_geo": set(),
+        "labels": set(),
+    }
+
+    for record in projection.get(
+        "styled_geometry",
+        [],
+    ):
+
+        kind = record.get("type")
+
+        use_generic = False
+
+        if kind == "polyline":
+
+            use_generic = (
+                settings["color_mode"]
+                != "fabrication"
+
+                or settings["line_width_mode"]
+                == "source"
+
+                or settings["line_pattern_mode"]
+                == "source"
+            )
+
+        elif kind == "point":
+
+            use_generic = (
+                settings["color_mode"]
+                != "fabrication"
+            )
+
+        elif kind == "text":
+
+            use_generic = (
+                settings["color_mode"]
+                != "fabrication"
+
+                or settings["text_size_mode"]
+                == "source"
+            )
+
+        if not use_generic:
+            continue
+
+        channel = record.get(
+            "legacy_channel"
+        )
+
+        index = record.get(
+            "legacy_index"
+        )
+
+        if channel not in replaced:
+            continue
+
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or index < 0
+        ):
+
+            continue
+
+        original_items = projection.get(
+            channel,
+            [],
+        )
+
+        if index >= len(original_items):
+            continue
+
+        if index in replaced[channel]:
+            continue
+
+        item = build_design_projection_object(
+            record=record,
+            settings=settings,
+            colors=colors,
+        )
+
+        if item is None:
+            continue
+
+        objects.append(item)
+
+        replaced[channel].add(index)
+
+    return objects, replaced
 
 def build_ewoodx_projector_payload(
     measurement: dict[str, Any],
@@ -714,6 +840,7 @@ def build_ewoodx_projector_payload(
     colors: dict[str, str] | None = None,
     raster_projection: dict[str, Any] | None = None,
     enable_projection_objects: bool = True,
+    projection_style: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build a complete geometry dictionary compatible with
@@ -728,6 +855,9 @@ def build_ewoodx_projector_payload(
     """
 
     colors = colors or {}
+    style_settings = normalize_projection_style(
+        projection_style
+    )
 
     proj = mosaic_result[
         "projection_geometry"
@@ -743,6 +873,10 @@ def build_ewoodx_projector_payload(
 
     labels_combined = list(
         proj.get("labels", [])
+    )
+
+    points_combined = list(
+        proj.get("points_geo", [])
     )
 
     joint_cuts = proj.get(
@@ -769,6 +903,57 @@ def build_ewoodx_projector_payload(
                 mosaic_result
             )
         )
+
+        # Convert imported design geometry using the
+        # currently selected projection styling.
+
+        design_objects, replaced = (
+            resolve_design_projection_objects(
+                projection=proj,
+                settings=style_settings,
+                colors=colors,
+            )
+        )
+
+        projection_objects.extend(
+            design_objects
+        )
+
+        # Remove only legacy items with corresponding
+        # generic replacements. Preserve all remaining
+        # fabrication and registration geometry.
+
+        cut_combined = [
+            geometry
+            for index, geometry in enumerate(
+                cut_combined
+            )
+            if index not in replaced["cut_geo"]
+        ]
+
+        mill_combined = [
+            geometry
+            for index, geometry in enumerate(
+                mill_combined
+            )
+            if index not in replaced["mill_geo"]
+        ]
+
+        points_combined = [
+            position
+            for index, position in enumerate(
+                points_combined
+            )
+            if index not in replaced["points_geo"]
+        ]
+
+        labels_combined = [
+            label
+            for index, label in enumerate(
+                labels_combined
+            )
+            if index not in replaced["labels"]
+        ]
 
         # Joint labels are already rendered through
         # projection_objects. Remove only one matching
@@ -917,10 +1102,7 @@ def build_ewoodx_projector_payload(
 
         "mill_geo": mill_combined,
 
-        "points_geo": proj.get(
-            "points_geo",
-            [],
-        ),
+        "points_geo": points_combined,
 
         "labels": labels_combined,
 
@@ -951,9 +1133,25 @@ def build_ewoodx_projector_payload(
         ),
 
         # Existing styling properties.
-        "cut_thickness_px": 3,
-        "mill_thickness_px": 2,
-        "drill_radius_px": 7,
+        "cut_thickness_px": (
+            style_settings["cut_width_px"]
+        ),
+
+        "mill_thickness_px": (
+            style_settings["mill_width_px"]
+        ),
+
+        "drill_radius_px": (
+            style_settings["point_radius_px"]
+        ),
+
+        "label_scale": (
+            style_settings["font_scale"]
+        ),
+
+        "label_thickness_px": (
+            style_settings["text_stroke_px"]
+        ),
 
         "mosaic_meta": {
             "active_tile": mosaic_result.get(
