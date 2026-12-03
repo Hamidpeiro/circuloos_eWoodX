@@ -165,6 +165,10 @@ class ProjectorState:
             "contour_mm": [],
             "corners_mm": [],
             "defects": [],
+
+            "hand_drawn_shapes": [],
+            "hand_drawn_shape_count": 0,
+
             "cut_geo": [],
             "mill_geo": [],
             "points_geo": [],

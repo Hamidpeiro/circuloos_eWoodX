@@ -269,6 +269,86 @@ def _rigid_shift_measurement(
                 shifted = _rigid_transform_points([[d["x_mm"], d["y_mm"]]], dx_mm, dy_mm, d_angle_deg, cx, cy)[0]
                 d["x_mm"], d["y_mm"] = shifted[0], shifted[1]
 
+        # -----------------------------------------------------
+        # Handdraw workspace geometry
+        # -----------------------------------------------------
+        # Apply the same rigid transformation used for
+        # the timber contour, corners, holes and defects.
+
+        for shape in item.get(
+            "hand_drawn_shapes"
+        ) or []:
+
+            if not isinstance(shape, dict):
+                continue
+
+            # Transform complete workspace point collections.
+            for field in (
+                "shape_points_mm",
+                "bbox_corners_mm",
+            ):
+
+                points = shape.get(field)
+
+                if (
+                    not isinstance(points, (list, tuple))
+                    or not points
+                ):
+
+                    continue
+
+                try:
+
+                    shape[field] = (
+                        _rigid_transform_points(
+                            points,
+                            dx_mm,
+                            dy_mm,
+                            d_angle_deg,
+                            cx,
+                            cy,
+                        )
+                    )
+
+                except (
+                    TypeError,
+                    ValueError,
+                    IndexError,
+                    OverflowError,
+                ):
+
+                    continue
+
+            # Transform the detected shape center.
+            center = shape.get("center_mm")
+
+            if (
+                isinstance(center, (list, tuple))
+                and len(center) == 2
+            ):
+
+                try:
+
+                    shape["center_mm"] = (
+                        _rigid_transform_points(
+                            [center],
+                            dx_mm,
+                            dy_mm,
+                            d_angle_deg,
+                            cx,
+                            cy,
+                        )[0]
+                    )
+
+                except (
+                    TypeError,
+                    ValueError,
+                    IndexError,
+                    OverflowError,
+                ):
+
+                    pass
+
     if isinstance(m.get("timbers"), list):
         for t in m["timbers"]:
             _shift_item(t)
@@ -593,6 +673,12 @@ class EWoodXDesignComposer:
                 "points": len(ewoodx_payload["points_geo"]),
                 "labels": len(ewoodx_payload["labels"]),
                 "thickness_mm": ewoodx_payload["thickness_mm"],
+                "handdraw_shapes": len(
+                    ewoodx_payload.get(
+                        "hand_drawn_shapes",
+                        [],
+                    )
+                ),
                 "projection_object_count": len(
                     ewoodx_payload.get(
                         "projection_objects",

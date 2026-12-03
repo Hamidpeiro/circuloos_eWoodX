@@ -48,6 +48,11 @@ from projects.ewoodx.operations.projection.projection_objects import (
     ProjectionObjectRenderer,
 )
 
+from projects.ewoodx.operations.projection.handdraw_objects import (
+    build_handdraw_projection_objects,
+    DEFAULT_HANDDRAW_LINE_WIDTH_PX,
+)
+
 
 class ProjectorRenderer:
 
@@ -72,6 +77,12 @@ class ProjectorRenderer:
 
         # Optional generic projection object renderer.
         self.object_renderer = ProjectionObjectRenderer(
+            geometry=self.geometry,
+        )
+
+        # Independent cache for sensing handdraw geometry.
+        # Reuse the same calibrated geometry instance.
+        self.handdraw_renderer = ProjectionObjectRenderer(
             geometry=self.geometry,
         )
 
@@ -867,6 +878,46 @@ class ProjectorRenderer:
                 raster=raster_projection,
                 thickness_mm=thickness_mm,
             )
+
+        # ---------------------------------------------------------
+        # Detected handdraw geometry
+        # ---------------------------------------------------------
+        # Handdraw geometry belongs to the sensed timber
+        # and remains independent of imported design styling.
+
+        handdraw_objects = []
+
+        if data.get("show_handdraw", True):
+
+            handdraw_objects = (
+                build_handdraw_projection_objects(
+                    shapes=data.get(
+                        "hand_drawn_shapes",
+                        [],
+                    ),
+
+                    # None preserves the original
+                    # class-based detection colors.
+                    color=data.get(
+                        "handdraw_color"
+                    ),
+
+                    line_width_px=data.get(
+                        "handdraw_line_width_px",
+                        DEFAULT_HANDDRAW_LINE_WIDTH_PX,
+                    ),
+                )
+            )
+
+        # Render even an empty collection so the independent
+        # handdraw geometry cache is cleared when necessary.
+        self.handdraw_renderer.render(
+            canvas=canvas,
+            objects=handdraw_objects,
+            thickness_mm=thickness_mm,
+            offset_x_mm=self.offset_x_mm,
+            offset_y_mm=self.offset_y_mm,
+        )
 
         # ---------------------------------------------------------
         # Optional generic projection objects

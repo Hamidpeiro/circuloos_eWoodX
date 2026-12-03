@@ -208,6 +208,7 @@ class ProjectorGeometry:
             corners = []
             holes = []
             defects = []
+            hand_drawn_shapes = []
 
             for timber in timbers:
                 if not isinstance(timber, dict):
@@ -228,11 +229,44 @@ class ProjectorGeometry:
                         holes.append(hole)
 
                 defects.extend(timber.get("defects") or [])
+                # Preserve detected handdraw geometry
+                # from every timber in the capture.
+
+                timber_shapes = timber.get(
+                    "hand_drawn_shapes"
+                ) or []
+
+                if isinstance(
+                    timber_shapes,
+                    (list, tuple),
+                ):
+
+                    for shape in timber_shapes:
+
+                        if not isinstance(shape, dict):
+                            continue
+
+                        item = copy.deepcopy(shape)
+
+                        # Preserve the associated timber
+                        # when older records do not include
+                        # the timber ID inside each shape.
+                        if item.get("timber_id") is None:
+
+                            item["timber_id"] = (
+                                timber.get("timber_id")
+                            )
+
+                        hand_drawn_shapes.append(item)
 
             data["contour_mm"] = contours
             data["corners_mm"] = corners
             data["holes_mm"] = holes
             data["defects"] = defects
+
+            data["hand_drawn_shapes"] = (
+                hand_drawn_shapes
+            )
 
             if timbers:
                 first = timbers[0]
@@ -266,6 +300,25 @@ class ProjectorGeometry:
         data.setdefault("mill_geo", [])
         data.setdefault("points_geo", [])
         data.setdefault("labels", [])
+
+        # Normalize the handdraw collection for both
+        # legacy flat and multi-timber measurements.
+
+        shapes = data.get("hand_drawn_shapes")
+
+        if not isinstance(shapes, (list, tuple)):
+
+            shapes = []
+
+        data["hand_drawn_shapes"] = [
+            shape
+            for shape in shapes
+            if isinstance(shape, dict)
+        ]
+
+        data["hand_drawn_shape_count"] = len(
+            data["hand_drawn_shapes"]
+        )
 
         return data
 

@@ -211,6 +211,18 @@ def extract_board_summary(measurement: dict[str, Any]) -> dict[str, Any]:
         "corners_mm": corner_groups,
         "holes_mm": measurement.get("holes_mm") or [],
         "defects": measurement.get("defects") or [],
+
+        "hand_drawn_shapes": copy.deepcopy(
+            measurement.get(
+                "hand_drawn_shapes"
+            ) or []
+        ),
+
+        "hand_drawn_shape_count": len(
+            measurement.get(
+                "hand_drawn_shapes"
+            ) or []
+        ),
     }
 
 
@@ -1092,6 +1104,24 @@ def build_ewoodx_projector_payload(
             )
             if show_board_contour
             else []
+        ),
+
+        # -----------------------------------------------------
+        # Detected handdraw geometry
+        # -----------------------------------------------------
+        # Retain sensed geometry independently of
+        # imported design and mosaic transformations.
+
+        "hand_drawn_shapes": copy.deepcopy(
+            measurement.get(
+                "hand_drawn_shapes"
+            ) or []
+        ),
+
+        "hand_drawn_shape_count": len(
+            measurement.get(
+                "hand_drawn_shapes"
+            ) or []
         ),
 
         # Existing geometry channels.
