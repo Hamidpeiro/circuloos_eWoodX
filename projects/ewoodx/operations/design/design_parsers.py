@@ -46,6 +46,16 @@ from ezdxf import path as ezdxf_path
 from ezdxf import recover as ezdxf_recover
 from PIL import Image
 
+from projects.ewoodx.operations.design.design_styles import (
+    copy_source_style,
+    extract_dxf_style,
+    extract_dxf_layer_style,
+    extract_pdf_drawing_style,
+    extract_pdf_text_records,
+    extract_raster_source_style,
+    make_generated_style,
+)
+
 
 DXF_INSUNITS_MAP = {
     0: ("mm", 1.0),
@@ -193,8 +203,15 @@ def _add_polyline(
     layer: str,
     role: str,
     color: str,
+    source_style: dict[str, Any] | None = None,
 ) -> None:
-    """Append a valid polyline, closing it when required."""
+    """
+    Append a valid polyline, closing it when required.
+
+    Optionally preserve source styling independently
+    of the current fabrication role and display color.
+    """
+
     if len(points) < 2:
         return
 
@@ -204,16 +221,34 @@ def _add_polyline(
     ]
 
     if closed and len(clean) >= 3:
-        if math.dist(clean[0], clean[-1]) > 1e-3:
-            clean.append(clean[0][:])
 
-    target.append({
+        if math.dist(
+            clean[0],
+            clean[-1],
+        ) > 1e-3:
+
+            clean.append(
+                clean[0][:]
+            )
+
+    item = {
         "points": clean,
         "closed": bool(closed),
         "layer": layer,
         "role": role,
         "color": color,
-    })
+    }
+
+    # Optional additive styling metadata.
+    if source_style is not None:
+
+        item["source_style"] = (
+            copy_source_style(
+                source_style
+            )
+        )
+
+    target.append(item)
 
 
 def _sample_arc(
@@ -250,6 +285,7 @@ def _extract_dxf_entity(
     out_points: list[dict[str, Any]],
     out_labels: list[dict[str, Any]],
     depth: int = 0,
+    parent_style: dict[str, Any] | None = None,
 ) -> None:
     """Extract 2D geometry from one DXF entity."""
 
@@ -264,6 +300,15 @@ def _extract_dxf_entity(
 
     layer = original_layer.strip() or "0"
     role, color = _classify_layer_role(layer)
+
+    # Preserve original source styling separately
+    # from existing eWoodX display properties.
+    source_style = extract_dxf_style(
+        entity=entity,
+        doc=doc,
+        unit_scale=unit_scale,
+        parent_style=parent_style,
+    )
 
     try:
         aci = int(getattr(entity.dxf, "color", 256))
@@ -281,6 +326,7 @@ def _extract_dxf_entity(
         pts: list[list[float]],
         closed: bool = False,
     ) -> None:
+
         _add_polyline(
             out_polylines,
             pts,
@@ -288,6 +334,7 @@ def _extract_dxf_entity(
             layer,
             role,
             color,
+            source_style=source_style,
         )
 
     # Blocks and proxy entities.
@@ -302,6 +349,7 @@ def _extract_dxf_entity(
                     out_points,
                     out_labels,
                     depth + 1,
+                    parent_style=source_style,
                 )
         except Exception:
             pass
@@ -318,6 +366,9 @@ def _extract_dxf_entity(
             ],
             "layer": layer,
             "color": color,
+            "source_style": copy_source_style(
+                source_style
+            ),
         })
         return
 
@@ -341,6 +392,12 @@ def _extract_dxf_entity(
                     ],
                     "layer": layer,
                     "color": color,
+
+                    "source_style": (
+                        copy_source_style(
+                            source_style
+                        )
+                    ),
                 })
         except Exception:
             pass
@@ -428,6 +485,7 @@ def _extract_dxf_entity(
                     out_points,
                     out_labels,
                     depth + 1,
+                    parent_style=source_style,
                 )
         except Exception:
             pass
@@ -826,15 +884,28 @@ def parse_dxf_bytes(
         role: str,
         color: str,
     ) -> None:
-        entry = layers.setdefault(name, {
-            "name": name,
-            "role": role,
-            "color": color,
-            "visible": True,
-            "entity_count": 0,
-        })
 
-        entry["entity_count"] += 1
+        if name not in layers:
+
+            layers[name] = {
+                "name": name,
+                "role": role,
+                "color": color,
+                "visible": True,
+                "entity_count": 0,
+
+                # Preserve the source layer properties
+                # independently of editable layer values.
+                "source_style": (
+                    extract_dxf_layer_style(
+                        doc=doc,
+                        layer_name=name,
+                        unit_scale=unit_scale,
+                    )
+                ),
+            }
+
+        layers[name]["entity_count"] += 1
 
     polylines = []
 
@@ -901,6 +972,8 @@ def parse_dxf_bytes(
         raw_bytes=raw_bytes,
         warnings=warnings,
         metadata={
+            "source_style_schema_version": 1,
+
             "dxf_version": doc.dxfversion,
             "dxf_loader": loader_method,
             "insunits": insunits,
@@ -990,6 +1063,14 @@ def parse_pdf_bytes(
         polylines = []
 
         for drawing in page.get_drawings():
+
+            source_style = (
+                extract_pdf_drawing_style(
+                    drawing,
+                    unit_scale=PT_TO_MM,
+                )
+            )
+
             stroke = drawing.get("color")
 
             if stroke and len(stroke) >= 3:
@@ -1022,6 +1103,7 @@ def parse_pdf_bytes(
                         "PDF_Vectors",
                         "cut",
                         color,
+                        source_style=source_style,
                     )
 
                 current = []
@@ -1111,6 +1193,7 @@ def parse_pdf_bytes(
                         "PDF_Vectors",
                         "cut",
                         color,
+                        source_style=source_style,
                     )
 
                 elif kind == "qu":
@@ -1121,15 +1204,28 @@ def parse_pdf_bytes(
                     _add_polyline(
                         polylines,
                         [
-                            [q.ul.x * PT_TO_MM, q.ul.y * PT_TO_MM],
-                            [q.ur.x * PT_TO_MM, q.ur.y * PT_TO_MM],
-                            [q.lr.x * PT_TO_MM, q.lr.y * PT_TO_MM],
-                            [q.ll.x * PT_TO_MM, q.ll.y * PT_TO_MM],
+                            [
+                                q.ul.x * PT_TO_MM,
+                                q.ul.y * PT_TO_MM,
+                            ],
+                            [
+                                q.ur.x * PT_TO_MM,
+                                q.ur.y * PT_TO_MM,
+                            ],
+                            [
+                                q.lr.x * PT_TO_MM,
+                                q.lr.y * PT_TO_MM,
+                            ],
+                            [
+                                q.ll.x * PT_TO_MM,
+                                q.ll.y * PT_TO_MM,
+                            ],
                         ],
                         True,
                         "PDF_Vectors",
                         "cut",
                         color,
+                        source_style=source_style,
                     )
 
             flush(
@@ -1137,6 +1233,13 @@ def parse_pdf_bytes(
                     drawing.get("closePath", False)
                 )
             )
+
+        # Preserve PDF text and styling without
+        # changing existing projected label behavior.
+        pdf_text_records = extract_pdf_text_records(
+            page,
+            unit_scale=PT_TO_MM,
+        )
 
         # Raster preview, limited to 2600 pixels.
         longest = max(
@@ -1197,11 +1300,28 @@ def parse_pdf_bytes(
             pdf_page_index=index,
             warnings=warnings,
             metadata={
+                "source_style_schema_version": 1,
+
                 "page_size_mm": [
                     round(width_mm, 2),
                     round(height_mm, 2),
                 ],
+
                 "has_vectors": bool(polylines),
+
+                "page_rotation_deg": int(
+                    page.rotation
+                ),
+
+                # Source PDF text remains separate
+                # from active projected labels.
+                "source_text_count": len(
+                    pdf_text_records
+                ),
+
+                "source_text_records": (
+                    pdf_text_records
+                ),
             },
         )
 
@@ -1235,6 +1355,15 @@ def parse_image_bytes(
 
         if width_px <= 0 or height_px <= 0:
             raise ValueError("Invalid image dimensions.")
+
+        # Capture available source metadata before
+        # converting or resizing the original image.
+        raster_source_style = (
+            extract_raster_source_style(
+                image=original,
+                effective_dpi=dpi,
+            )
+        )
 
         image = original.convert("RGBA")
 
@@ -1279,11 +1408,16 @@ def parse_image_bytes(
             "before projecting at 1:1 scale."
         ],
         metadata={
+            "source_style_schema_version": 1,
+
             "original_size_px": [
                 width_px,
                 height_px,
             ],
+
             "detected_dpi": round(dpi, 1),
+
+            "source_style": raster_source_style,
         },
     )
 
@@ -1386,6 +1520,13 @@ def vectorize_raster_contours(
             "Vectorized_Contours",
             "cut",
             "#00DCFF",
+
+            source_style=make_generated_style(
+                entity_type="POLYLINE",
+                generated_from="raster",
+                color="#00DCFF",
+                line_style="solid",
+            ),
         )
 
     polylines.sort(
