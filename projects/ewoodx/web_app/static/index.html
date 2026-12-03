@@ -63,7 +63,7 @@
         <div class="pane" id="overviewPane">
           <div class="pane-caption" id="overviewCaption">MESA · 1200 × 800 mm</div>
 
-          <!-- 4 Universal Language-Free Canvas Icons (Lock · Auto-Nest · Rotate 90° · Undo) -->
+          <!-- 5 Universal Language-Free Canvas Icons (Lock · Auto-Nest · Rotate CCW · Rotate CW · Undo Board) -->
           <div class="canvas-tools">
             <button id="btnToggleLock" title="Lock">
               <svg class="ico" id="lockIconUnlocked" width="15" height="15" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>
@@ -72,11 +72,14 @@
             <button id="btnAutoNest" title="Auto-fit uncovered">
               <svg class="ico" width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
             </button>
-            <button id="btnRotPlus90" title="Rotate 90° counterclockwise">
+            <button id="btnRotPlus90" title="Rotate 90° counterclockwise" aria-label="Rotate 90° counterclockwise">
+              <svg class="ico" width="15" height="15" viewBox="0 0 24 24"><path d="M4 11A8 8 0 1 1 6 17"/><polyline points="4 5 4 11 10 11"/></svg>
+            </button>
+            <button id="btnRotMinus90" title="Rotate 90° clockwise" aria-label="Rotate 90° clockwise">
               <svg class="ico" width="15" height="15" viewBox="0 0 24 24"><path d="M20 11A8 8 0 1 0 18 17"/><polyline points="20 5 20 11 14 11"/></svg>
             </button>
-            <button id="btnUndoRegion" title="Undo last board">
-              <svg class="ico" width="15" height="15" viewBox="0 0 24 24"><path d="M4 11A8 8 0 1 1 6 17"/><polyline points="4 5 4 11 10 11"/></svg>
+            <button id="btnUndoRegion" title="Undo last completed board" aria-label="Undo last completed board">
+              <svg class="ico" width="15" height="15" viewBox="0 0 24 24"><path d="M9 14L4 9L9 4"/><path d="M4 9H15A5 5 0 0 1 15 19H11"/></svg>
             </button>
           </div>
 

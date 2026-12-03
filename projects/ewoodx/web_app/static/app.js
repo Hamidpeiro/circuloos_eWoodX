@@ -761,6 +761,7 @@
     $("lockIconLocked").classList.toggle("hidden", !locked);
     $("btnAutoNest").disabled = !d || locked;
     $("btnRotPlus90").disabled = !d || locked;
+    $("btnRotMinus90").disabled = !d || locked;
     $("btnUndoRegion").disabled = !d || prog.completed_count === 0;
 
     // Blackout button
@@ -2633,7 +2634,7 @@
     postJson("/api/projector/display", { blanked: !state.projector_display.blanked });
   });
 
-  // Canvas 4 Universal Tools (Lock · Auto-Nest · Rotate 90° · Undo)
+  // Canvas 5 Universal Tools (Lock · Auto-Nest · Rotate CCW · Rotate CW · Undo Board)
   $("btnToggleLock").addEventListener("click", async () => {
     if (!state || !state.design) return;
     const nextLock = !state.transform.locked_to_board;
@@ -2654,6 +2655,11 @@
   $("btnRotPlus90").addEventListener("click", () => {
     if (!state || !state.design) return;
     postJson("/api/transform", { delta_rotation_deg: 90 });
+  });
+
+  $("btnRotMinus90").addEventListener("click", () => {
+    if (!state || !state.design) return;
+    postJson("/api/transform", { delta_rotation_deg: -90 });
   });
 
   $("btnUndoRegion").addEventListener("click", async () => {
