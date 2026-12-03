@@ -173,7 +173,10 @@
       state.projector_display.fine_offset_y_mm || 0
     );
 
-    if (state.projector_display.show_board_contour) {
+    const effectivePreview = state.projection_width_overrides && state.projection_preview;
+    if (effectivePreview) {
+      window.eWoodXProjectionRenderer.drawSensed(ctx, effectivePreview, scale);
+    } else if (state.projector_display.show_board_contour) {
       state.board.contours_mm.forEach((contour) => {
         if (contour.length < 3) return;
         ctx.beginPath();
@@ -234,149 +237,154 @@
       ctx.restore();
     }
 
-    // Overlap trim waste shading (masks raster PDF/Image cleanly + marks offcut side)
-    (pg.overlap_trim_polygons || []).forEach((tp) => {
-      const poly = tp.polygon_mm;
-      if (!poly || poly.length < 3) return;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(poly[0][0], poly[0][1]);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(10, 10, 10, 0.94)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(232, 176, 36, 0.35)";
-      ctx.lineWidth = 1.2 / scale;
-      ctx.stroke();
-      if (tp.area_mm2 > 22000) {
-        let tcx = 0;
-        let tcy = 0;
-        poly.forEach((p) => {
-          tcx += p[0];
-          tcy += p[1];
-        });
-        ctx.fillStyle = "rgba(232, 176, 36, 0.7)";
-        ctx.font = `600 ${12 / scale}px "JetBrains Mono", monospace`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        drawWorldText(ctx, I18N[lang].trim_word, tcx / poly.length, tcy / poly.length);
-      }
-      ctx.restore();
-    });
-
-    (pg.tile_border || []).forEach((poly) => {
-      if (poly.length < 2) return;
-      ctx.save();
-      ctx.setLineDash([10 / scale, 7 / scale]);
-      ctx.strokeStyle = "rgba(179, 139, 109, 0.85)";
-      ctx.lineWidth = 1.6 / scale;
-      ctx.beginPath();
-      ctx.moveTo(poly[0][0], poly[0][1]);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
-      ctx.stroke();
-      ctx.restore();
-    });
-
-    if (state.mosaic_config.mode !== "progressive") {
-      (pg.seam_lines || []).forEach((line) => {
-        if (line.length < 2) return;
+    if (effectivePreview) {
+      window.eWoodXProjectionRenderer.drawEffective(ctx, effectivePreview, scale);
+    } else {
+      // Legacy standalone rendering for older backends.
+      // Overlap trim waste shading (masks raster PDF/Image cleanly + marks offcut side)
+      (pg.overlap_trim_polygons || []).forEach((tp) => {
+        const poly = tp.polygon_mm;
+        if (!poly || poly.length < 3) return;
         ctx.save();
-        ctx.setLineDash([7 / scale, 6 / scale]);
-        ctx.strokeStyle = "rgba(96, 184, 134, 0.72)";
+        ctx.beginPath();
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(10, 10, 10, 0.94)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(232, 176, 36, 0.35)";
+        ctx.lineWidth = 1.2 / scale;
+        ctx.stroke();
+        if (tp.area_mm2 > 22000) {
+          let tcx = 0;
+          let tcy = 0;
+          poly.forEach((p) => {
+            tcx += p[0];
+            tcy += p[1];
+          });
+          ctx.fillStyle = "rgba(232, 176, 36, 0.7)";
+          ctx.font = `600 ${12 / scale}px "JetBrains Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          drawWorldText(ctx, I18N[lang].trim_word, tcx / poly.length, tcy / poly.length);
+        }
+        ctx.restore();
+      });
+
+      (pg.tile_border || []).forEach((poly) => {
+        if (poly.length < 2) return;
+        ctx.save();
+        ctx.setLineDash([10 / scale, 7 / scale]);
+        ctx.strokeStyle = "rgba(179, 139, 109, 0.85)";
         ctx.lineWidth = 1.6 / scale;
         ctx.beginPath();
-        ctx.moveTo(line[0][0], line[0][1]);
-        ctx.lineTo(line[1][0], line[1][1]);
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
         ctx.stroke();
         ctx.restore();
       });
+
+      if (state.mosaic_config.mode !== "progressive") {
+        (pg.seam_lines || []).forEach((line) => {
+          if (line.length < 2) return;
+          ctx.save();
+          ctx.setLineDash([7 / scale, 6 / scale]);
+          ctx.strokeStyle = "rgba(96, 184, 134, 0.72)";
+          ctx.lineWidth = 1.6 / scale;
+          ctx.beginPath();
+          ctx.moveTo(line[0][0], line[0][1]);
+          ctx.lineTo(line[1][0], line[1][1]);
+          ctx.stroke();
+          ctx.restore();
+        });
+      }
+
+      const lw = (state.projector_display.line_width_px || 2.4) / scale;
+      ctx.strokeStyle = "#62B3D1";
+      ctx.lineWidth = lw * 0.9;
+      (pg.mill_geo || []).forEach((poly) => {
+        if (poly.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.stroke();
+      });
+
+      ctx.strokeStyle = "#E05A4F";
+      ctx.lineWidth = lw * 1.1;
+      (pg.cut_geo || []).forEach((poly) => {
+        if (poly.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.stroke();
+      });
+
+      // Vivid Amber JOINT CUT LINES projected onto the physical board
+      (pg.joint_cut_lines || []).forEach((jc) => {
+        const p0 = jc.points[0];
+        const p1 = jc.points[1];
+        const dx = p1[0] - p0[0];
+        const dy = p1[1] - p0[1];
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const tick = 12 / scale;
+
+        ctx.save();
+        ctx.strokeStyle = "#E8B024";
+        ctx.lineWidth = 3.5 / scale;
+        ctx.setLineDash([14 / scale, 6 / scale]);
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]);
+        ctx.lineTo(p1[0], p1[1]);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2.6 / scale;
+        ctx.beginPath();
+        ctx.moveTo(p0[0] - nx * tick, p0[1] - ny * tick);
+        ctx.lineTo(p0[0] + nx * tick, p0[1] + ny * tick);
+        ctx.moveTo(p1[0] - nx * tick, p1[1] - ny * tick);
+        ctx.lineTo(p1[0] + nx * tick, p1[1] + ny * tick);
+        ctx.stroke();
+
+        const btag = (jc.from_boards || [jc.from_board]).map((n) => `#${n}`).join("/");
+        const lbl = `${I18N[lang].cut_word} ${btag} · ${Math.round(jc.length_mm)}mm`;
+        const mx = 0.5 * (p0[0] + p1[0]) + (jc.kept_normal ? jc.kept_normal[0] : 0) * (24 / scale);
+        const my = 0.5 * (p0[1] + p1[1]) + (jc.kept_normal ? jc.kept_normal[1] : 0) * (24 / scale);
+        ctx.font = `700 ${13 / scale}px "JetBrains Mono", monospace`;
+        const twLbl = ctx.measureText(lbl).width + 14 / scale;
+        const thLbl = 22 / scale;
+        ctx.fillStyle = "#E8B024";
+        ctx.fillRect(mx - twLbl * 0.5, my - thLbl * 0.5, twLbl, thLbl);
+        ctx.fillStyle = "#111111";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        drawWorldText(ctx, lbl, mx, my);
+        ctx.restore();
+      });
+
+      const r = 9 / scale;
+      ctx.strokeStyle = "#60B886";
+      ctx.lineWidth = 2 / scale;
+      (pg.points_geo || []).forEach((pt) => {
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], r, 0, Math.PI * 2);
+        ctx.moveTo(pt[0] - r * 1.7, pt[1]);
+        ctx.lineTo(pt[0] + r * 1.7, pt[1]);
+        ctx.moveTo(pt[0], pt[1] - r * 1.7);
+        ctx.lineTo(pt[0], pt[1] + r * 1.7);
+        ctx.stroke();
+      });
+
+      ctx.fillStyle = "#E8DFC8";
+      ctx.font = `500 ${14 / scale}px "JetBrains Mono", monospace`;
+      (pg.labels || []).forEach((lb) => {
+        if (lb.text && lb.text.startsWith("CUT #")) return;
+        drawWorldText(ctx, lb.text, lb.pos[0], lb.pos[1]);
+      });
     }
-
-    const lw = (state.projector_display.line_width_px || 2.4) / scale;
-    ctx.strokeStyle = "#62B3D1";
-    ctx.lineWidth = lw * 0.9;
-    (pg.mill_geo || []).forEach((poly) => {
-      if (poly.length < 2) return;
-      ctx.beginPath();
-      ctx.moveTo(poly[0][0], poly[0][1]);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
-      ctx.stroke();
-    });
-
-    ctx.strokeStyle = "#E05A4F";
-    ctx.lineWidth = lw * 1.1;
-    (pg.cut_geo || []).forEach((poly) => {
-      if (poly.length < 2) return;
-      ctx.beginPath();
-      ctx.moveTo(poly[0][0], poly[0][1]);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
-      ctx.stroke();
-    });
-
-    // Vivid Amber JOINT CUT LINES projected onto the physical board
-    (pg.joint_cut_lines || []).forEach((jc) => {
-      const p0 = jc.points[0];
-      const p1 = jc.points[1];
-      const dx = p1[0] - p0[0];
-      const dy = p1[1] - p0[1];
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const nx = -dy / len;
-      const ny = dx / len;
-      const tick = 12 / scale;
-
-      ctx.save();
-      ctx.strokeStyle = "#E8B024";
-      ctx.lineWidth = 3.5 / scale;
-      ctx.setLineDash([14 / scale, 6 / scale]);
-      ctx.beginPath();
-      ctx.moveTo(p0[0], p0[1]);
-      ctx.lineTo(p1[0], p1[1]);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.lineWidth = 2.6 / scale;
-      ctx.beginPath();
-      ctx.moveTo(p0[0] - nx * tick, p0[1] - ny * tick);
-      ctx.lineTo(p0[0] + nx * tick, p0[1] + ny * tick);
-      ctx.moveTo(p1[0] - nx * tick, p1[1] - ny * tick);
-      ctx.lineTo(p1[0] + nx * tick, p1[1] + ny * tick);
-      ctx.stroke();
-
-      const btag = (jc.from_boards || [jc.from_board]).map((n) => `#${n}`).join("/");
-      const lbl = `${I18N[lang].cut_word} ${btag} · ${Math.round(jc.length_mm)}mm`;
-      const mx = 0.5 * (p0[0] + p1[0]) + (jc.kept_normal ? jc.kept_normal[0] : 0) * (24 / scale);
-      const my = 0.5 * (p0[1] + p1[1]) + (jc.kept_normal ? jc.kept_normal[1] : 0) * (24 / scale);
-      ctx.font = `700 ${13 / scale}px "JetBrains Mono", monospace`;
-      const twLbl = ctx.measureText(lbl).width + 14 / scale;
-      const thLbl = 22 / scale;
-      ctx.fillStyle = "#E8B024";
-      ctx.fillRect(mx - twLbl * 0.5, my - thLbl * 0.5, twLbl, thLbl);
-      ctx.fillStyle = "#111111";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      drawWorldText(ctx, lbl, mx, my);
-      ctx.restore();
-    });
-
-    const r = 9 / scale;
-    ctx.strokeStyle = "#60B886";
-    ctx.lineWidth = 2 / scale;
-    (pg.points_geo || []).forEach((pt) => {
-      ctx.beginPath();
-      ctx.arc(pt[0], pt[1], r, 0, Math.PI * 2);
-      ctx.moveTo(pt[0] - r * 1.7, pt[1]);
-      ctx.lineTo(pt[0] + r * 1.7, pt[1]);
-      ctx.moveTo(pt[0], pt[1] - r * 1.7);
-      ctx.lineTo(pt[0], pt[1] + r * 1.7);
-      ctx.stroke();
-    });
-
-    ctx.fillStyle = "#E8DFC8";
-    ctx.font = `500 ${14 / scale}px "JetBrains Mono", monospace`;
-    (pg.labels || []).forEach((lb) => {
-      if (lb.text && lb.text.startsWith("CUT #")) return;
-      drawWorldText(ctx, lb.text, lb.pos[0], lb.pos[1]);
-    });
 
     ctx.restore();
 

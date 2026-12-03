@@ -21,6 +21,7 @@ from projects.ewoodx.operations.design_composer import (
     PartToggleRequest,
     PdfPageRequest,
     ProjectorDisplayRequest,
+    ProjectionWidthRequest,
     RescanBoardRequest,
     SandboxAutoFeedRequest,
     SandboxNudgeRequest,
@@ -584,6 +585,13 @@ def create_app(
     @app.post("/api/design/clear")
     async def clear_design() -> JSONResponse:
         return JSONResponse(session.clear_design())
+
+    @app.post("/api/design/style/width")
+    async def update_projection_width(req: ProjectionWidthRequest) -> JSONResponse:
+        try:
+            return JSONResponse(session.update_projection_width(req))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/design/layer")
     async def update_layer(req: LayerUpdateRequest) -> JSONResponse:

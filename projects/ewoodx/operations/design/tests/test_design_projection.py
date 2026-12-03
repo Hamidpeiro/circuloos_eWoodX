@@ -45,9 +45,14 @@ from projects.ewoodx.operations.design_composer import (
     PartToggleRequest,
     RescanBoardRequest,
     TransformUpdateRequest,
+    ProjectionWidthRequest,
+    ProjectorDisplayRequest,
+    LayerVisibilityRequest,
+    VectorizeRequest,
 )
 from projects.ewoodx.operations.design.projection_styles import (
     normalize_projection_style,
+    resolve_stroke_style,
     resolve_text_style,
     transform_source_style,
 )
@@ -625,6 +630,202 @@ class TestDesignCoordinateConvention(unittest.TestCase):
         )
         corners = legacy["physical_text"]["world_corners"]
         self.assertGreater(corners[3][1], corners[0][1])
+
+
+class TestSelectiveProjectionWidths(unittest.TestCase):
+
+    @staticmethod
+    def _set_width(session, scope, value, target=None):
+        return session.update_projection_width(ProjectionWidthRequest(
+            design_id=session.design.design_id if session.design else None,
+            scope=scope,
+            target=target,
+            width_px=value,
+        ))
+
+    @staticmethod
+    def _table(state):
+        return {o["id"]: o for o in state["table_preview"]["projection_objects"]}
+
+    @staticmethod
+    def _projected(state, source_id):
+        return [o for o in state["projection_preview"]["projection_objects"]
+                if o.get("source_id") == source_id]
+
+    def test_global_layer_object_inheritance_and_reset(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="fit_dxf")
+        original = session.get_state_snapshot()
+        original_table = self._table(original)
+        polyline = next(o for o in original_table.values() if o["type"] == "polyline")
+        target, layer = polyline["id"], polyline["layer"]
+        state = self._set_width(session, "global", 7)
+        state = self._set_width(session, "layer", 11, layer)
+        state = self._set_width(session, "object", 4, target)
+        for item in self._table(state).values():
+            expected = 4 if item["id"] == target else 11 if item["layer"] == layer else 7
+            self.assertEqual(item["style"]["line_width_px"], expected)
+            self.assertNotIn("line_width_mm", item["style"])
+            for projected in self._projected(state, item["id"]):
+                self.assertEqual(projected["style"]["line_width_px"], expected)
+        self.assertEqual(state["mosaic"]["world_design"], original["mosaic"]["world_design"])
+        self.assertEqual(state["transform"], original["transform"])
+        self.assertFalse(state["can_undo_design"])
+        state = self._set_width(session, "object", None, target)
+        self.assertEqual(self._table(state)[target]["style"]["line_width_px"], 11)
+        state = self._set_width(session, "layer", None, layer)
+        self.assertEqual(self._table(state)[target]["style"]["line_width_px"], 7)
+        state = self._set_width(session, "global", None)
+        self.assertEqual(self._table(state), original_table)
+        self.assertEqual(state["projection_preview"], original["projection_preview"])
+
+    def test_source_width_override_preserves_source_pattern_and_metadata(self) -> None:
+        record = {
+            "id": "E1_F0001", "source_id": "E1", "role": "reference", "layer": "A",
+            "source_style": {"line_width_mm": 2.5, "line_style": "dashed", "dash_pattern_mm": [4.0, 2.0]},
+        }
+        source = json.loads(json.dumps(record))
+        settings = normalize_projection_style({"line_width_mode": "source", "line_pattern_mode": "source"})
+        original = resolve_stroke_style(record, settings, {})
+        self.assertEqual(original["line_width_mm"], 2.5)
+        settings = normalize_projection_style({**settings, "width_overrides": {
+            "global": 9, "layers": {"A": 7}, "objects": {"E1": 5},
+        }})
+        style = resolve_stroke_style(record, settings, {})
+        self.assertEqual(style["line_width_px"], 5)
+        self.assertNotIn("line_width_mm", style)
+        self.assertEqual(style["line_style"], original["line_style"])
+        self.assertEqual(record, source)
+
+    def test_point_and_text_have_unique_ids_and_independent_widths(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="fit_dxf")
+        state = session.update_projector_display(ProjectorDisplayRequest(
+            projection_style={"text_size_mode": "source"},
+        ))
+        targets = state["projection_style_targets"]
+        self.assertEqual(len(targets), len({o["id"] for o in targets}))
+        point = next(o for o in targets if o["type"] == "point")
+        text = next(o for o in targets if o["type"] == "text")
+        original = self._table(state)
+        state = self._set_width(session, "object", 12, point["id"])
+        state = self._set_width(session, "object", 8, text["id"])
+        table = self._table(state)
+        self.assertEqual(table[point["id"]]["style"]["line_width_px"], 12)
+        self.assertEqual(table[point["id"]]["style"]["marker"], "circle_cross")
+        self.assertEqual(table[point["id"]]["style"]["radius_px"], original[point["id"]]["style"]["radius_px"])
+        self.assertEqual(table[text["id"]]["style"]["line_width_px"], 8)
+        self.assertEqual(table[text["id"]]["style"]["text_height_mm"], original[text["id"]]["style"]["text_height_mm"])
+        for item in (point, text):
+            projected = self._projected(state, item["id"])
+            self.assertTrue(projected)
+            self.assertEqual(projected[0]["style"], table[item["id"]]["style"])
+        self.assertEqual(state["projection_style_targets"], targets)
+
+    def test_mosaic_fragments_share_source_override(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="mosaic_2x2")
+        state = session.get_state_snapshot()
+        by_source = {}
+        for index in range(len(state["mosaic"]["tiles"])):
+            tile = session.update_mosaic(MosaicUpdateRequest(active_tile_index=index))
+            for record in tile["mosaic"]["projection_geometry"]["styled_geometry"]:
+                if record["type"] == "polyline":
+                    by_source.setdefault(record["source_id"], set()).add(index)
+        target, indices = next((key, value) for key, value in by_source.items() if len(value) > 1)
+        self._set_width(session, "object", 13, target)
+        for index in indices:
+            state = session.update_mosaic(MosaicUpdateRequest(active_tile_index=index))
+            fragments = self._projected(state, target)
+            self.assertTrue(fragments)
+            self.assertTrue(all(o["style"]["line_width_px"] == 13 for o in fragments))
+            self.assertEqual(self._table(state)[target]["style"]["line_width_px"], 13)
+
+    def test_hidden_layer_and_design_lifecycle(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="fit_dxf")
+        state = session.get_state_snapshot()
+        target = next(o for o in state["projection_style_targets"] if o["type"] == "polyline")
+        self._set_width(session, "global", 6)
+        session.update_layer_visibility(LayerVisibilityRequest(visibility={target["layer"]: False}))
+        state = self._set_width(session, "object", 14, target["id"])
+        self.assertNotIn(target["id"], self._table(state))
+        self.assertFalse(self._projected(state, target["id"]))
+        self.assertIn(target, state["projection_style_targets"])
+        state = session.update_layer_visibility(LayerVisibilityRequest(visibility={target["layer"]: True}))
+        self.assertEqual(self._table(state)[target["id"]]["style"]["line_width_px"], 14)
+        old_id = session.design.design_id
+        state = session.load_design_bytes(generate_sample_fitting_dxf(), "new.dxf")
+        self.assertEqual(state["projection_width_overrides"], {"global": 6, "layers": {}, "objects": {}})
+        with self.assertRaises(ValueError):
+            session.update_projection_width(ProjectionWidthRequest(
+                design_id=old_id, scope="object", target=target["id"], width_px=10,
+            ))
+        with self.assertRaises(ValueError):
+            self._set_width(session, "layer", 5, "missing-layer")
+        with self.assertRaises(ValueError):
+            self._set_width(session, "object", 5, "missing-object")
+        with self.assertRaises(ValueError):
+            self._set_width(session, "unsupported", 5)
+        with self.assertRaises(ValueError):
+            self._set_width(session, "global", 65)
+
+    def test_style_is_available_after_board_commit(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="progressive_demo")
+        before = session.get_state_snapshot()
+        self.assertFalse(before["can_edit_design"])
+        target = before["projection_style_targets"][0]["id"]
+        after = self._set_width(session, "object", 16, target)
+        self.assertEqual(after["mosaic"]["progressive"], before["mosaic"]["progressive"])
+        self.assertEqual(after["transform"], before["transform"])
+        self.assertFalse(after["can_edit_design"])
+        self.assertFalse(after["can_undo_design"])
+        self.assertEqual(self._table(after)[target]["style"]["line_width_px"], 16)
+
+    def test_revectorization_does_not_recycle_object_override(self) -> None:
+        session = DesignProjectorSession()
+        session.load_design_bytes(generate_sample_sketch_png(), "sample.png")
+        state = session.vectorize_current_raster(VectorizeRequest())
+        targets = state["projection_style_targets"]
+        self.assertTrue(targets)
+        old_ids = {o["id"] for o in targets}
+        self._set_width(session, "layer", 7, "Vectorized_Contours")
+        self._set_width(session, "object", 19, targets[0]["id"])
+        state = session.vectorize_current_raster(VectorizeRequest())
+        self.assertTrue(state["projection_style_targets"])
+        self.assertTrue(old_ids.isdisjoint({o["id"] for o in state["projection_style_targets"]}))
+        self.assertEqual(state["projection_width_overrides"]["objects"], {})
+        self.assertEqual(state["projection_width_overrides"]["layers"], {"Vectorized_Contours": 7})
+
+    def test_native_source_text_and_marker_width(self) -> None:
+        geom = ProjectorGeometry(np.array([[1., 0., 0.], [0., -1., 256.], [0., 0., 1.]]), 2300., 0., 0.)
+        renderer = ProjectionObjectRenderer(geometry=geom)
+        text = {"type": "text", "position_mm": [50, 100], "text": "F", "style": {
+            "color": "#FFFFFF", "coordinate_system": "y_up", "text_height_mm": 32,
+            "line_width_px": 1, "stroke_override_px": 1,
+        }}
+        point = {"type": "point", "position_mm": [160, 100], "style": {
+            "color": "#FFFFFF", "radius_px": 12, "marker": "circle_cross", "line_width_px": 1,
+        }}
+        thin = np.zeros((256, 256, 3), dtype=np.uint8)
+        renderer.render(thin, [text, point])
+        wide = np.zeros_like(thin)
+        text["style"].update(line_width_px=9, stroke_override_px=9)
+        point["style"]["line_width_px"] = 9
+        renderer.render(wide, [text, point])
+        self.assertGreater(np.count_nonzero(thin), 0)
+        self.assertGreater(np.count_nonzero(wide[:, :120]), np.count_nonzero(thin[:, :120]))
+        self.assertGreater(np.count_nonzero(wide[:, 120:]), np.count_nonzero(thin[:, 120:]))
+
+    def test_native_large_design_payload_batches_preserve_geometry(self) -> None:
+        geom = ProjectorGeometry(np.array([[1., 0., 0.], [0., -1., 200.], [0., 0., 1.]]), 2300., 0., 0.)
+        renderer = ProjectorRenderer(geometry=geom)
+        renderer.show_hud = False
+        renderer.object_renderer.MAX_OBJECTS = 2
+        payload = {"source": "ewoodx_design_projector", "projection_objects": [
+            {"type": "polyline", "points_mm": [[100, y], [200, y]],
+             "style": {"line_width_px": 5, "color": "#FFFFFF"}}
+            for y in (40, 80, 120)
+        ]}
+        frame = renderer.render(payload)
+        for y in (40, 80, 120):
+            self.assertTrue(np.all(frame[200-y, 150] > 0))
 
 
 if __name__ == "__main__":

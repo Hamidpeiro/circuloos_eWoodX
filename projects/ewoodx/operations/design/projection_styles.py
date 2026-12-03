@@ -180,7 +180,60 @@ def normalize_projection_style(
         1.0,
     )
 
+    if "width_overrides" in settings:
+        result["width_overrides"] = normalize_width_overrides(
+            settings.get("width_overrides")
+        )
+
     return result
+
+
+def normalize_width_overrides(
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Normalize optional runtime-only Design stroke overrides."""
+
+    overrides = overrides if isinstance(overrides, dict) else {}
+
+    def width(value):
+        number = _number(value)
+        if number is not None and 1 <= number <= 64:
+            return int(round(number))
+        return None
+
+    result = {
+        "global": width(overrides.get("global")),
+        "layers": {},
+        "objects": {},
+    }
+
+    for scope in ("layers", "objects"):
+        values = overrides.get(scope)
+        if isinstance(values, dict):
+            result[scope] = {
+                key: width(value)
+                for key, value in values.items()
+                if isinstance(key, str) and width(value) is not None
+            }
+
+    return result
+
+
+def resolve_width_override(record: dict, settings: dict) -> int | None:
+    """Object > layer > global. Fragment IDs never own overrides."""
+
+    overrides = settings.get("width_overrides") or {}
+    source_id = record.get("source_id") or record.get("id")
+
+    for value in (
+        overrides.get("objects", {}).get(source_id),
+        overrides.get("layers", {}).get(record.get("layer")),
+        overrides.get("global"),
+    ):
+        if value is not None:
+            return value
+
+    return None
 
 
 # =============================================================
@@ -640,7 +693,10 @@ def resolve_stroke_style(
     # Source width
     # ---------------------------------------------------------
 
-    if settings["line_width_mode"] == "source":
+    if (
+        settings["line_width_mode"] == "source"
+        and resolve_width_override(record, settings) is None
+    ):
 
         width_mm = _positive(
             source.get("line_width_mm")
@@ -672,6 +728,11 @@ def resolve_stroke_style(
             style["line_width_mm"] = (
                 width_mm
             )
+
+    override = resolve_width_override(record, settings)
+    if override is not None:
+        style["line_width_px"] = override
+        style.pop("line_width_mm", None)
 
     # ---------------------------------------------------------
     # Source linetype
@@ -785,6 +846,11 @@ def resolve_text_style(
         "alignment": "left",
     }
 
+    override = resolve_width_override(record, settings)
+    if override is not None:
+        style["line_width_px"] = override
+        style["stroke_override_px"] = override
+
     if settings["text_size_mode"] != "source":
         return style
 
@@ -854,9 +920,11 @@ def build_design_projection_object(
     colors = colors or {}
 
     kind = record.get("type")
+    override = resolve_width_override(record, settings)
 
     item = {
         "id": record.get("id"),
+        "source_id": record.get("source_id") or record.get("id"),
         "name": record.get("name"),
         "layer": record.get("layer"),
         "part_id": record.get("part_id"),
@@ -909,8 +977,8 @@ def build_design_projection_object(
                     settings["point_radius_px"]
                 ),
 
-                "marker": "circle",
-                "line_width_px": 2,
+                "marker": "circle_cross" if override is not None else "circle",
+                "line_width_px": override if override is not None else 2,
             },
 
             "z_index": 25,

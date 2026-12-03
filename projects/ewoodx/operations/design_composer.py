@@ -68,6 +68,7 @@ from projects.ewoodx.operations.design.sample_scenarios import (
 from projects.ewoodx.operations.design.projection_styles import (
     DEFAULT_PROJECTION_STYLE,
     normalize_projection_style,
+    normalize_width_overrides,
     build_table_preview_objects,
 )
 
@@ -149,6 +150,13 @@ class ProjectorDisplayRequest(BaseModel):
     handdraw_color_mode: str | None = None
     handdraw_color: str | None = None
     handdraw_line_width_px: int | None = None
+
+
+class ProjectionWidthRequest(BaseModel):
+    design_id: str | None = Field(...)
+    scope: str
+    target: str | None = None
+    width_px: int | None = Field(..., ge=1, le=64, strict=True)
 
 
 class LayerUpdateRequest(BaseModel):
@@ -441,6 +449,7 @@ class EWoodXDesignComposer:
         self.selected_element_id: str | None = None
         self._design_undo_stack: list[dict[str, Any]] = []
         self._next_design_element_id = 1
+        self.projection_width_overrides = normalize_width_overrides()
         self.projector_display: dict[str, Any] = {
             "show_board_contour": True,
             "show_hud": True,
@@ -751,7 +760,14 @@ class EWoodXDesignComposer:
 
         return preview
 
+    def _effective_projection_style_locked(self) -> dict[str, Any]:
+        """Combine existing global settings and runtime Design overrides."""
+        style = copy.deepcopy(self.projector_display["projection_style"])
+        style["width_overrides"] = copy.deepcopy(self.projection_width_overrides)
+        return style
+
     def _compute_snapshot_locked(self) -> dict[str, Any]:
+        projection_style = self._effective_projection_style_locked()
         mosaic_result = MosaicEngine.compute(
             design=self.design,
             transform=self.transform,
@@ -797,11 +813,7 @@ class EWoodXDesignComposer:
 
             raster_projection=raster_projection,
 
-            projection_style=(
-                self.projector_display.get(
-                    "projection_style"
-                )
-            ),
+            projection_style=projection_style,
         )
 
         # -----------------------------------------------------
@@ -857,11 +869,7 @@ class EWoodXDesignComposer:
                         {},
                     ),
 
-                    projection_style=(
-                        self.projector_display.get(
-                            "projection_style"
-                        )
-                    ),
+                    projection_style=projection_style,
 
                     colors={
                         key: ewoodx_payload[key]
@@ -899,6 +907,10 @@ class EWoodXDesignComposer:
             # Effective projection geometry and styling
             # shared with the native physical projection.
             "projection_preview": projection_preview,
+            "projection_width_overrides": copy.deepcopy(
+                self.projection_width_overrides
+            ),
+            "projection_style_targets": self._projection_style_targets_locked(),
 
             # Full, unclipped design geometry for
             # the interactive Table view.
@@ -942,16 +954,64 @@ class EWoodXDesignComposer:
             },
         }, ewoodx_payload
 
-    def _reset_design_editing_locked(self) -> None:
+    def _reset_design_editing_locked(self, preserve_styles: bool = False) -> None:
         """Reset selection/history when the underlying design changes."""
         self.selected_element_id = None
         self._design_undo_stack.clear()
-        self._next_design_element_id = 1
         self.last_snap_result = None
+
+        if not preserve_styles:
+            self._next_design_element_id = 1
+            self.projection_width_overrides["layers"].clear()
+            self.projection_width_overrides["objects"].clear()
 
         if self.design is not None:
             self._ensure_design_element_ids_locked()
 
+            if preserve_styles:
+                # Re-vectorization replaces contours but retains other
+                # objects. Do not recycle IDs or retain orphan overrides.
+                valid_ids = {
+                    item["id"] for item in self._design_style_items_locked()
+                }
+                valid_layers = {layer["name"] for layer in self.design.layers}
+                for scope, valid in (("objects", valid_ids), ("layers", valid_layers)):
+                    values = self.projection_width_overrides[scope]
+                    for key in list(values):
+                        if key not in valid:
+                            del values[key]
+
+    def _design_style_items_locked(self) -> list[dict[str, Any]]:
+        if self.design is None:
+            return []
+        return [
+            *self.design.polylines,
+            *self.design.points,
+            *self.design.labels,
+        ]
+
+
+    def _projection_style_targets_locked(self) -> list[dict[str, Any]]:
+        """List all imported style targets, including hidden layers."""
+        if self.design is None:
+            return []
+
+        targets = []
+        for kind, collection in (
+            ("polyline", self.design.polylines),
+            ("point", self.design.points),
+            ("text", self.design.labels),
+        ):
+            for item in collection:
+                targets.append({
+                    "id": item["id"],
+                    "type": kind,
+                    "layer": item["layer"],
+                    "name": item.get("name"),
+                    "text": str(item.get("text", ""))[:80] if kind == "text" else None,
+                })
+
+        return targets
 
     def _ensure_design_element_ids_locked(self) -> None:
         """Assign persistent IDs without changing existing element IDs."""
@@ -960,8 +1020,10 @@ class EWoodXDesignComposer:
 
         used: set[str] = set()
 
-        # Preserve existing unique IDs.
-        for pl in self.design.polylines:
+        items = self._design_style_items_locked()
+
+        # Preserve existing unique IDs across all geometry types.
+        for pl in items:
             existing = pl.get("id")
             if existing is None or str(existing) in used:
                 pl.pop("id", None)
@@ -971,7 +1033,7 @@ class EWoodXDesignComposer:
             used.add(pl["id"])
 
         # Give new or duplicated elements fresh IDs.
-        for pl in self.design.polylines:
+        for pl in items:
             if pl.get("id"):
                 continue
 
@@ -1407,7 +1469,7 @@ class EWoodXDesignComposer:
                     "visible": True,
                     "entity_count": len(polys),
                 })
-            self._reset_design_editing_locked()
+            self._reset_design_editing_locked(preserve_styles=True)
         return self._notify_change()
 
     def clear_design(self) -> dict[str, Any]:
@@ -1674,6 +1736,38 @@ class EWoodXDesignComposer:
                 f'{it["angle_deg"]},{it["aabb_w_mm"]},{it["aabb_h_mm"]},{it["perimeter_mm"]},{prep_str}'
             )
         return ("\ufeff" + "\n".join(lines) + "\n").encode("utf-8")
+
+    def update_projection_width(self, req: ProjectionWidthRequest) -> dict[str, Any]:
+        """Change visual stroke width without changing fabrication geometry."""
+        with self._lock:
+            current_id = self.design.design_id if self.design else None
+            if req.design_id != current_id:
+                raise ValueError("The drawing has changed. Select the target again.")
+
+            if req.scope == "global":
+                if req.target is not None:
+                    raise ValueError("Global width does not require a target.")
+                self.projection_width_overrides["global"] = req.width_px
+            elif req.scope in ("layer", "object"):
+                if self.design is None:
+                    raise ValueError("No design loaded.")
+                if req.scope == "layer":
+                    valid = {layer["name"] for layer in self.design.layers}
+                    values = self.projection_width_overrides["layers"]
+                else:
+                    valid = {item["id"] for item in self._design_style_items_locked()}
+                    values = self.projection_width_overrides["objects"]
+
+                if req.target not in valid:
+                    raise ValueError("Unknown projection style target.")
+                if req.width_px is None:
+                    values.pop(req.target, None)
+                else:
+                    values[req.target] = req.width_px
+            else:
+                raise ValueError("Unknown projection style scope.")
+
+        return self._notify_change()
 
     def update_layer(self, req: LayerUpdateRequest) -> dict[str, Any]:
         with self._lock:

@@ -13,6 +13,10 @@
   const sameVisibility = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length &&
     Object.keys(a).every(k => Object.hasOwn(b, k) && a[k] === b[k]);
   const validColor = v => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+  const widthOverride = (state, name) => {
+    const values = state?.projection_width_overrides?.layers;
+    return values && Object.hasOwn(values, name) ? values[name] : null;
+  };
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -88,6 +92,14 @@
     const title = el("span", "ew-layer-name", layer.name);
     title.title = layer.name;
     name.append(title, el("span", "ew-layer-count", `${layer.entity_count ?? 0} ${t("layers_entities")}`));
+    if (api?.selectStyleLayer && api.getState()?.projection_width_overrides) {
+      const width = widthOverride(api.getState(), layer.name);
+      const style = button("width_layer_style", () => api.selectStyleLayer(layer.name));
+      style.classList.add("ew-layer-width-link");
+      style.textContent += width == null ? "" : ` · ${width} px`;
+      style.setAttribute("aria-label", `${t("width_layer_style")}: ${layer.name}`);
+      name.append(style);
+    }
     const source = el("span", "ew-layer-source");
     const sourceColor = layer.source_style?.color;
     if (validColor(sourceColor)) {
@@ -177,7 +189,9 @@
     const drawer = $("layersSection");
     if (drawer) drawer.classList.toggle("hidden", !items.length);
     const nextSignature = JSON.stringify([nextId, document.documentElement.lang, busy, isolation?.name,
-      !!state?.design?.has_raster, items.map(l => [l.name, l.visible, l.role, l.color, l.entity_count, l.source_style?.color])]);
+      !!state?.design?.has_raster, !!state?.projection_width_overrides,
+      items.map(l => [l.name, l.visible, l.role, l.color, l.entity_count, l.source_style?.color,
+        widthOverride(state, l.name)])]);
     if (!force && nextSignature === signature) return;
     signature = nextSignature;
     [$("layerList"), $("layersMainPanel")].filter(Boolean).forEach(root => mountPanel(root, state, items));

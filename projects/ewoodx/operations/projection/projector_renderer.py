@@ -935,13 +935,39 @@ class ProjectorRenderer:
 
         if projection_objects is not None:
 
-            self.object_renderer.render(
-                canvas=canvas,
-                objects=projection_objects,
-                thickness_mm=thickness_mm,
-                offset_x_mm=self.offset_x_mm,
-                offset_y_mm=self.offset_y_mm,
-            )
+            batches = [projection_objects]
+            limit = self.object_renderer.MAX_OBJECTS
+
+            # A global or layer width override can promote an entire
+            # drawing from legacy geometry. Keep the existing renderer's
+            # per-batch validation limits and preserve global z-order.
+            if (
+                data.get("source") == "ewoodx_design_projector"
+                and isinstance(projection_objects, list)
+                and len(projection_objects) > limit
+            ):
+                ordered = sorted(
+                    projection_objects,
+                    key=lambda item: (
+                        item.get("z_index", 0)
+                        if isinstance(item, dict)
+                        and isinstance(item.get("z_index", 0), (int, float))
+                        else 0
+                    ),
+                )
+                batches = [
+                    ordered[start:start + limit]
+                    for start in range(0, len(ordered), limit)
+                ]
+
+            for objects in batches:
+                self.object_renderer.render(
+                    canvas=canvas,
+                    objects=objects,
+                    thickness_mm=thickness_mm,
+                    offset_x_mm=self.offset_x_mm,
+                    offset_y_mm=self.offset_y_mm,
+                )
 
         # ---------------------------------------------------------
         # Milling geometry

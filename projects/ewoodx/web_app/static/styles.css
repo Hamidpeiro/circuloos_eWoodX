@@ -2226,3 +2226,54 @@ body:has(#projectorStatusDot:is(.starting, .stopping)) .kiosk-console #operatorP
 }
 
 .ew-layer-drawer-panel .ew-layer-visible-heading { text-align: center; font-size: .75rem; }
+
+
+/* ---------------------------------------------------------------------
+   Selective Design projection styling
+   --------------------------------------------------------------------- */
+.stage-views.styling-view {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(220px, .56fr);
+}
+.ew-styling-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--white);
+}
+.ew-width-panel .field { min-width: 0; }
+.ew-width-panel select { width: 100%; min-width: 0; }
+.ew-width-value-row, .ew-width-range-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ew-width-value-row output { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ew-width-range-labels, .ew-width-status { font-size: .72rem; color: var(--neutral); }
+.ew-width-panel input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+.ew-width-panel input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
+.ew-layer-width-link.btn-ghost {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 2px 4px;
+  font-size: .66rem;
+  white-space: normal;
+  text-align: left;
+}
+@media (max-width: 1000px) {
+  .stage-views.styling-view {
+    grid-template-columns: minmax(0, 1fr) minmax(210px, .65fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .stage-views.styling-view #overviewPane { grid-column: 1; grid-row: 1; }
+  .stage-views.styling-view #previewPane { grid-column: 1; grid-row: 2; }
+  .stage-views.styling-view #stylingPane { grid-column: 2; grid-row: 1 / 3; }
+}

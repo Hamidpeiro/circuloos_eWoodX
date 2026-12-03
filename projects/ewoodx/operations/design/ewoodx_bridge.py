@@ -45,6 +45,7 @@ from projects.ewoodx.operations.projection.projector_geometry import (
 from projects.ewoodx.operations.design.projection_styles import (
     normalize_projection_style,
     build_design_projection_object,
+    resolve_width_override,
 )
 
 from projects.ewoodx.operations.streaming.stream_common import (
@@ -795,6 +796,12 @@ def resolve_design_projection_objects(
 
                 or settings["text_size_mode"]
                 == "source"
+            )
+
+        if kind in ("polyline", "point", "text"):
+            use_generic = (
+                use_generic
+                or resolve_width_override(record, settings) is not None
             )
 
         if not use_generic:

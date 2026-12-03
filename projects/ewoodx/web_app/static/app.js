@@ -386,8 +386,10 @@
   };
 
   // Projection settings and layer controls supply their own trilingual labels.
-  for (const [code, messages] of Object.entries(window.eWoodXProjectionSettings.i18n)) {
-    if (I18N[code]) Object.assign(I18N[code], messages);
+  for (const module of [window.eWoodXProjectionSettings, window.eWoodXProjectionWidths]) {
+    for (const [code, messages] of Object.entries(module.i18n)) {
+      if (I18N[code]) Object.assign(I18N[code], messages);
+    }
   }
 
   const urlParams = new URLSearchParams(location.search);
@@ -682,7 +684,9 @@
     }
 
     $("stageHint").textContent =
-      currentView === "layers"
+      currentView === "styling"
+        ? t("width_hint")
+        : currentView === "layers"
         ? t("hint_layers")
         : currentView === "parts"
         ? t("hint_parts")
@@ -821,6 +825,8 @@
     $("rasterDisplayControls").classList.toggle("hidden", !(d && d.has_raster));
     renderLayerList(d);
     window.eWoodXProjectionSettings.render(state);
+    window.eWoodXProjectionWidths.render(state);
+    syncOverviewCursor();
     updatePartsPanel();
   }
 
@@ -1410,12 +1416,13 @@
 
       // Preserve the existing yellow/black selection outline above the styled
       // design. Without the new backend field, keep the old geometry renderer.
-      const selectedInTable = useTablePreview && state.selected_element_id != null &&
+      const editingSelectionId = currentView === "styling" ? null : state.selected_element_id;
+      const selectedInTable = useTablePreview && editingSelectionId != null &&
         tableObjects.some(o => o && o.visible !== false && o.type === "polyline" &&
-          o.id === state.selected_element_id);
+          o.id === editingSelectionId);
       (m.world_design.polylines || []).forEach((pl) => {
         if (!pl.points || pl.points.length < 2) return;
-        const selected = !!pl.id && pl.id === state.selected_element_id;
+        const selected = !!pl.id && pl.id === editingSelectionId;
         if (useTablePreview && (!selected || !selectedInTable)) return;
         ctx.beginPath();
         ctx.moveTo(pl.points[0][0], pl.points[0][1]);
@@ -1819,6 +1826,15 @@
       ctx.restore();
     }
 
+    // Style selection is an operator-only outline; do not obscure the
+    // resolved stroke or include the outline in the physical projection.
+    if (d && currentView === "styling") {
+      ctx.save();
+      ctx.translate(dragDx, dragDy);
+      window.eWoodXProjectionWidths.drawSelection(ctx, state.table_preview?.projection_objects || [], cam.zoom);
+      ctx.restore();
+    }
+
     ctx.restore();
 
     // Empty-state prompt when no drawing loaded
@@ -2152,7 +2168,9 @@
     drag.moved = false;
 
     const isPanBtn = ev.button === 1 || ev.button === 2 || ev.shiftKey;
-    if (selectingDesignElement && !isPanBtn && state.design && state.can_edit_design) {
+    if (currentView === "styling" && window.eWoodXProjectionWidths.isPicking() && !isPanBtn) {
+      drag.mode = "style-select";
+    } else if (selectingDesignElement && !isPanBtn && state.design && state.can_edit_design && currentView !== "styling") {
       drag.mode = "select";
     } else if (isPanBtn || !state.design || state.transform.locked_to_board || selectingDesignElement) {
       drag.mode = "pan";
@@ -2226,6 +2244,15 @@
 
     liveOffX = null;
     liveOffY = null;
+
+    if (mode === "style-select") {
+      if (!moved) {
+        const rect = overviewCanvas.getBoundingClientRect();
+        const [wx, wy] = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+        window.eWoodXProjectionWidths.pickAt(wx, wy, cam.zoom, overviewCtx);
+      }
+      return;
+    }
 
     if (mode === "select") {
       if (!moved && state.can_edit_design) {
@@ -2403,21 +2430,24 @@
     );
 
     sv.classList.toggle("layers-view", view === "layers");
+    sv.classList.toggle("styling-view", view === "styling");
     $("layersPane").classList.toggle("hidden", view !== "layers");
+    $("stylingPane").classList.toggle("hidden", view !== "styling");
+    syncOverviewCursor();
 
     // Design overview is visible only in
     // Split and Table views.
 
     $("overviewPane").classList.toggle(
       "hidden",
-      !["split", "overview"].includes(view)
+      !["split", "overview", "styling"].includes(view)
     );
 
     // The Layers view reuses the same operator projector preview canvas.
 
     $("previewPane").classList.toggle(
       "hidden",
-      !["split", "projector", "layers"].includes(view)
+      !["split", "projector", "layers", "styling"].includes(view)
     );
 
     // Existing OpenCV sandbox view.
@@ -2826,9 +2856,16 @@
       .catch((error) => console.error(error));
   });
 
+  function syncOverviewCursor() {
+    const picking = currentView === "styling"
+      ? window.eWoodXProjectionWidths.isPicking()
+      : selectingDesignElement;
+    overviewCanvas.style.cursor = picking ? "crosshair" : "";
+  }
+
   $("elementSelectMode").addEventListener("change", (ev) => {
     selectingDesignElement = !!ev.target.checked;
-    overviewCanvas.style.cursor = selectingDesignElement ? "crosshair" : "";
+    syncOverviewCursor();
   });
 
   $("btnClearElementSelection").addEventListener("click", () => {
@@ -2890,7 +2927,7 @@
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
     if (!state) return;
     // Layer management must not trigger drawing edits or tile progression.
-    if (currentView === "layers" && ev.key !== "Escape") return;
+    if (["layers", "styling"].includes(currentView) && ev.key !== "Escape") return;
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
       if (state.can_undo_design && state.can_edit_design) {
         ev.preventDefault();
@@ -3493,8 +3530,15 @@
   }
   const projectionUi = {
     post: postProjectionUi, getState: () => state, t, toast: showToast,
+    selectStyleLayer: (name) => window.eWoodXProjectionWidths.selectLayer(name),
+    openStyling: () => {
+      $("settingsDrawer").classList.add("hidden");
+      setView("styling");
+    },
+    refreshSelection: () => { syncOverviewCursor(); renderOverview(); },
   };
   window.eWoodXProjectionSettings.bind(projectionUi);
+  window.eWoodXProjectionWidths.bind(projectionUi);
   window.eWoodXLayerPanel.bind(projectionUi);
 
   applyLanguage(lang);
@@ -3506,6 +3550,7 @@
       "projector",
       "parts",
       "layers",
+      "styling",
       "opencv",
     ].includes(currentView)
   ) {

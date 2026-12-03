@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <link rel="stylesheet" href="/static/styles.css?v=25" />
   <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
 
 </head>
@@ -36,6 +36,7 @@
         <span data-i18n="view_layers">Capas</span>
         <span class="tab-count" id="layersTabCount">0/0</span>
       </button>
+      <button class="nav-tab" data-view="styling" id="tabStylingView" data-i18n="width_view">Styling</button>
       <button class="nav-tab hidden" id="tabOpencvView" data-view="opencv">OpenCV</button>
     </nav>
 
@@ -215,6 +216,61 @@
             <div class="ew-projection-status" data-projection-status role="status"></div>
           </div>
           <div class="ew-layers-main-panel" id="layersMainPanel"></div>
+        </div>
+
+        <!-- Selective projection style: separate from geometric editing. -->
+        <div class="ew-styling-pane hidden" id="stylingPane">
+          <details class="settings-fold ew-width-panel" open>
+            <summary data-i18n="projection_styling">Estilo de proyección</summary>
+            <div class="settings-fold-content">
+              <div class="field">
+                <label for="widthScope" data-i18n="width_scope">Scope</label>
+                <select id="widthScope" disabled>
+                  <option value="global" data-i18n="width_global">Global</option>
+                  <option value="layer" data-i18n="width_layer">Layer</option>
+                  <option value="object" data-i18n="width_object">Object</option>
+                </select>
+              </div>
+              <div class="field hidden" id="widthLayerField">
+                <label for="widthLayerTarget" data-i18n="width_layer">Layer</label>
+                <select id="widthLayerTarget" disabled></select>
+              </div>
+              <div class="field hidden" id="widthObjectField">
+                <label for="widthObjectTarget" data-i18n="width_object">Object</label>
+                <select id="widthObjectTarget" disabled></select>
+                <label class="check-line" for="widthPickObject">
+                  <span data-i18n="width_pick">Pick in Table</span>
+                  <input id="widthPickObject" type="checkbox" disabled />
+                </label>
+              </div>
+              <label class="check-line" for="widthOverrideEnabled">
+                <span data-i18n="width_enable">Override inherited width</span>
+                <input id="widthOverrideEnabled" type="checkbox" disabled />
+              </label>
+              <div class="field">
+                <div class="ew-width-value-row">
+                  <label for="widthSlider" data-i18n="projection_line_width">Line width</label>
+                  <output id="widthValue" for="widthSlider">3 px</output>
+                </div>
+                <input type="range" id="widthSlider" min="1" max="64" step="1" value="3" disabled />
+                <div class="ew-width-range-labels"><span>1 px</span><span>64 px</span></div>
+              </div>
+              <div class="ew-width-status" id="widthInheritance" role="status" aria-live="polite"></div>
+              <button type="button" class="btn-ghost btn-sm btn-block" id="widthInherit" data-i18n="width_inherit" disabled>Restore inherited width</button>
+              <p class="ew-projection-note" data-i18n="width_priority">Object → Layer → Global → Existing settings</p>
+              <p class="ew-projection-note" data-i18n="width_note">Applies to imported vectors, points and text, not raster pixels or fabrication guides.</p>
+              <div class="ew-projection-divider"></div>
+              <div class="field">
+                <label for="widthFallbackMode" data-i18n="width_fallback_mode">Default width mode</label>
+                <select id="widthFallbackMode" data-projection-style="line_width_mode" disabled>
+                  <option value="manual" data-i18n="projection_manual">Manual</option>
+                  <option value="source" data-i18n="projection_source">Original</option>
+                </select>
+              </div>
+              <p class="ew-projection-note" data-i18n="width_fallback_note">Existing source/manual mode applies to objects without an override.</p>
+              <div class="ew-projection-status" data-projection-status role="status"></div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1461,9 +1517,10 @@
   <script src="/static/sensing_panel.js?v=21"></script>
   <script src="/static/sensing_viewer.js?v=16"></script>
   <script src="/static/projector_panel.js?v=17"></script>
-  <script src="/static/projection_renderer.js?v=2"></script>
+  <script src="/static/projection_renderer.js?v=3"></script>
   <script src="/static/projection_settings.js?v=1"></script>
-  <script src="/static/layer_panel.js?v=1"></script>
-  <script src="/static/app.js?v=21"></script>
+  <script src="/static/layer_panel.js?v=2"></script>
+  <script src="/static/projection_widths.js?v=1"></script>
+  <script src="/static/app.js?v=22"></script>
 </body>
 </html>

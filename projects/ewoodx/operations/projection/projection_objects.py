@@ -972,6 +972,7 @@ class ProjectionObjectRenderer:
 
         if marker not in (
             "circle",
+            "circle_cross",
             "dot",
             "cross",
             "x",
@@ -1043,7 +1044,12 @@ class ProjectionObjectRenderer:
 
         font = cv2.FONT_HERSHEY_SIMPLEX
 
-        stroke_width = command["width"]
+        stroke_override = style.get("stroke_override_px")
+        stroke_override = (
+            self._line_width(stroke_override)
+            if stroke_override is not None else None
+        )
+        stroke_width = 1 if stroke_override is not None else command["width"]
 
         reference_height = (
             self.PHYSICAL_TEXT_REFERENCE_HEIGHT_PX
@@ -1180,6 +1186,7 @@ class ProjectionObjectRenderer:
             "world_corners": world_corners,
             "text_height_mm": height_mm,
             "rotation_deg": rotation_deg,
+            "stroke_override_px": stroke_override,
         }
 
         return command
@@ -1929,7 +1936,7 @@ class ProjectionObjectRenderer:
         width = command["width"]
         marker = command["marker"]
 
-        if marker in ("circle", "dot"):
+        if marker in ("circle", "circle_cross", "dot"):
 
             cv2.circle(
                 canvas,
@@ -1939,6 +1946,17 @@ class ProjectionObjectRenderer:
                 -1 if marker == "dot" else width,
                 cv2.LINE_AA,
             )
+
+            if marker == "circle_cross":
+                cv2.drawMarker(
+                    canvas,
+                    center,
+                    color,
+                    cv2.MARKER_CROSS,
+                    markerSize=radius * 2,
+                    thickness=width,
+                    line_type=cv2.LINE_AA,
+                )
 
             return
 
@@ -2006,32 +2024,35 @@ class ProjectionObjectRenderer:
             canvas.shape[:2]
         )
 
+        stroke_override = physical.get("stroke_override_px")
+        pad = 1 if stroke_override is None else 1 + (stroke_override // 2)
+
         x0 = max(
             0,
             int(np.floor(
                 destination[:, 0].min()
-            )) - 1,
+            )) - pad,
         )
 
         y0 = max(
             0,
             int(np.floor(
                 destination[:, 1].min()
-            )) - 1,
+            )) - pad,
         )
 
         x1 = min(
             canvas_width,
             int(np.ceil(
                 destination[:, 0].max()
-            )) + 2,
+            )) + pad + 1,
         )
 
         y1 = min(
             canvas_height,
             int(np.ceil(
                 destination[:, 1].max()
-            )) + 2,
+            )) + pad + 1,
         )
 
         if x1 <= x0 or y1 <= y0:
@@ -2064,6 +2085,13 @@ class ProjectionObjectRenderer:
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=0,
         )
+
+        if stroke_override is not None and stroke_override > 1:
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE,
+                (stroke_override, stroke_override),
+            )
+            warped_mask = cv2.dilate(warped_mask, kernel)
 
         roi = canvas[
             y0:y1,

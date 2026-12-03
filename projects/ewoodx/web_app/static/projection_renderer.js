@@ -178,6 +178,10 @@
       switch (style.marker || "circle") {
         case "dot": ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); return;
         case "circle": ctx.arc(x, y, r, 0, 2 * Math.PI); break;
+        case "circle_cross":
+          ctx.arc(x, y, r, 0, 2 * Math.PI);
+          ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+          ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); break;
         case "cross":
           ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
           ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); break;
@@ -296,7 +300,14 @@
   // The backend has already removed all legacy elements replaced by objects.
   function drawEffective(ctx, preview, scale) {
     drawObjects(ctx, preview.handdraw_objects, scale);
-    drawObjects(ctx, preview.projection_objects, scale);
+    // Selective overrides can promote large legacy drawings. Batch the
+    // effective Design objects in global z-order, as in the Table view.
+    const ordered = list(preview.projection_objects)
+      .filter(o => o && typeof o === "object" && o.visible !== false)
+      .sort((a, b) => number(a.z_index, 0) - number(b.z_index, 0));
+    for (let start = 0; start < ordered.length; start += LIMIT.objects) {
+      drawObjects(ctx, ordered.slice(start, start + LIMIT.objects), scale);
+    }
     const mill = { color: rgb(preview.mill_color, "#00DCFF"), line_width_px: number(preview.mill_thickness_px, 2) };
     const cut = { color: rgb(preview.cut_color, "#FF3B30"), line_width_px: number(preview.cut_thickness_px, 3) };
     list(preview.mill_geo).forEach(p => stroke(ctx, p, mill, scale));
