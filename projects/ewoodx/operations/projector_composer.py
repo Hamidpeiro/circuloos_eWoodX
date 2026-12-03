@@ -109,7 +109,7 @@ class EWoodXProjectorComposer:
         file_poll_interval: float = 0.5,
         gh_timeout: float = 5.0,
         enable_streaming: bool = True,
-        max_blanking_duration: float = 2.0,
+        max_blanking_duration: float = 10.0,
         on_preview_frame: Callable | None = None,
     ) -> None:
 
