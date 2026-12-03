@@ -1149,7 +1149,7 @@ def build_ewoodx_projector_payload(
             style_settings["font_scale"]
         ),
 
-        "label_thickness_px": (
+        "label_thickness": (
             style_settings["text_stroke_px"]
         ),
 
