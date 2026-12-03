@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eWoodX</title>
-  <link rel="stylesheet" href="/static/styles.css?v=23" />
+  <link rel="stylesheet" href="/static/styles.css?v=24" />
   <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
 
 </head>
@@ -31,6 +31,10 @@
       <button class="nav-tab" data-view="parts" id="tabPartsView">
         <span data-i18n="view_parts">Piezas</span>
         <span class="tab-count" id="partsTabCount">0</span>
+      </button>
+      <button class="nav-tab" data-view="layers" id="tabLayersView">
+        <span data-i18n="view_layers">Capas</span>
+        <span class="tab-count" id="layersTabCount">0/0</span>
       </button>
       <button class="nav-tab hidden" id="tabOpencvView" data-view="opencv">OpenCV</button>
     </nav>
@@ -192,6 +196,22 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Layers view: reuse the operator projection canvas in the left pane. -->
+        <div class="ew-layers-pane hidden" id="layersPane">
+          <div class="ew-layers-toolbar">
+            <div class="field ew-layer-color-mode-field">
+              <label for="layersColorMode" data-i18n="projection_color_mode">Color de geometría</label>
+              <select id="layersColorMode" data-projection-style="color_mode" disabled>
+                <option value="fabrication" data-i18n="projection_fabrication">Fabricación</option>
+                <option value="source" data-i18n="projection_source">Original</option>
+                <option value="layer" data-i18n="projection_layer">Capa</option>
+              </select>
+            </div>
+            <div class="ew-projection-status" data-projection-status role="status"></div>
+          </div>
+          <div class="ew-layers-main-panel" id="layersMainPanel"></div>
         </div>
       </div>
 
@@ -851,9 +871,6 @@
             </select>
             <button class="btn-ghost btn-sm btn-block" id="btnVectorizeRaster" data-i18n="vectorize">Vectorizar contornos</button>
           </div>
-          <div id="layersSection" class="hidden">
-            <div class="layer-list" id="layerList"></div>
-          </div>
           <!-- Design snapping -->
           <div class="drawer-sec" id="designSnapSection">
             <span class="label-caps">Design Snapping</span>
@@ -1017,6 +1034,120 @@
           </div>
         </div>
 </details>
+</div>
+
+<div class="drawer-sec hidden" id="layersSection">
+  <span class="label-caps" data-i18n="layers_heading">Capas del dibujo</span>
+  <details class="settings-fold" id="drawingLayersSetup">
+    <summary data-i18n="view_layers">Capas</summary>
+    <div class="settings-fold-content">
+      <div id="layerList" class="ew-layer-drawer-panel"></div>
+    </div>
+  </details>
+</div>
+
+<div class="drawer-sec" id="projectionStylingSection">
+  <span class="label-caps" data-i18n="projection_styling">Estilo de proyección</span>
+  <details class="settings-fold" id="projectionStylingSetup">
+    <summary data-i18n="projection_styling">Estilo de proyección</summary>
+    <div class="settings-fold-content ew-projection-settings">
+      <span class="label-caps" data-i18n="projection_design_styles">Geometría de diseño</span>
+      <div class="field-grid">
+            <div class="field">
+              <label for="projectionColorMode" data-i18n="projection_color_mode"></label>
+              <select id="projectionColorMode" data-projection-style="color_mode" disabled>
+                <option value="fabrication" data-i18n="projection_fabrication">Fabricación</option>
+                <option value="source" data-i18n="projection_source">Original</option>
+                <option value="layer" data-i18n="projection_layer">Capa</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="projectionPatternMode" data-i18n="projection_line_pattern"></label>
+              <select id="projectionPatternMode" data-projection-style="line_pattern_mode" disabled>
+                <option value="manual" data-i18n="projection_solid">Continua</option>
+                <option value="source" data-i18n="projection_source">Original</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="projectionWidthMode" data-i18n="projection_line_width"></label>
+              <select id="projectionWidthMode" data-projection-style="line_width_mode" disabled>
+                <option value="manual" data-i18n="projection_manual">Manual</option>
+                <option value="source" data-i18n="projection_source">Original</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="projectionTextMode" data-i18n="projection_text_size"></label>
+              <select id="projectionTextMode" data-projection-style="text_size_mode" disabled>
+                <option value="manual" data-i18n="projection_manual">Manual</option>
+                <option value="source" data-i18n="projection_source">Original</option>
+              </select>
+            </div>
+      </div>
+      <div class="field-grid">
+            <div class="field">
+              <label for="projectionCutWidth" data-i18n="projection_cut_width"></label>
+              <input id="projectionCutWidth" type="number" data-projection-style="cut_width_px" min="1" max="64" step="1" value="3" disabled />
+            </div>
+            <div class="field">
+              <label for="projectionMillWidth" data-i18n="projection_mill_width"></label>
+              <input id="projectionMillWidth" type="number" data-projection-style="mill_width_px" min="1" max="64" step="1" value="2" disabled />
+            </div>
+            <div class="field">
+              <label for="projectionPointRadius" data-i18n="projection_point_radius"></label>
+              <input id="projectionPointRadius" type="number" data-projection-style="point_radius_px" min="1" max="128" step="1" value="7" disabled />
+            </div>
+            <div class="field">
+              <label for="projectionFontScale" data-i18n="projection_font_scale"></label>
+              <input id="projectionFontScale" type="number" data-projection-style="font_scale" min="0.1" max="10" step="0.05" value="0.45" disabled />
+            </div>
+            <div class="field">
+              <label for="projectionTextStroke" data-i18n="projection_text_stroke"></label>
+              <input id="projectionTextStroke" type="number" data-projection-style="text_stroke_px" min="1" max="64" step="1" value="1" disabled />
+            </div>
+      </div>
+      <p class="ew-projection-note" data-i18n="projection_fallback"></p>
+      <details class="settings-fold ew-projection-advanced">
+        <summary data-i18n="projection_advanced">Conversión avanzada</summary>
+        <div class="settings-fold-content">
+            <div class="field">
+              <label for="projectionMinWidth" data-i18n="projection_min_width"></label>
+              <input id="projectionMinWidth" type="number" data-projection-style="minimum_source_width_mm" min="0.001" max="100" step="any" value="0.5" disabled />
+            </div>
+            <div class="field">
+              <label for="projectionPdfRatio" data-i18n="projection_pdf_ratio"></label>
+              <input id="projectionPdfRatio" type="number" data-projection-style="pdf_cap_height_ratio" min="0.1" max="1" step="any" value="0.7" disabled />
+            </div>
+        </div>
+      </details>
+      <p class="ew-projection-note hidden" data-projection-raster-note data-i18n="projection_raster_note"></p>
+      <div class="ew-projection-divider"></div>
+      <span class="label-caps" data-i18n="projection_sensed">Geometría detectada</span>
+      <label class="check-line" for="projectionShowHanddraw">
+        <span data-i18n="projection_show_handdraw">Mostrar trazos detectados</span>
+        <input id="projectionShowHanddraw" type="checkbox" data-projection-display="show_handdraw" checked disabled />
+      </label>
+            <div class="field">
+              <label for="projectionHanddrawColorMode" data-i18n="projection_handdraw_mode"></label>
+              <select id="projectionHanddrawColorMode" data-projection-display="handdraw_color_mode" disabled>
+                <option value="class" data-i18n="projection_class_colors">Clase detectada</option>
+                <option value="custom" data-i18n="projection_custom_color">Personalizado</option>
+              </select>
+            </div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="projectionHanddrawColor" data-i18n="projection_handdraw_color"></label>
+          <input id="projectionHanddrawColor" type="color" data-projection-display="handdraw_color" value="#ffffff" disabled />
+        </div>
+            <div class="field">
+              <label for="projectionHanddrawWidth" data-i18n="projection_handdraw_width"></label>
+              <input id="projectionHanddrawWidth" type="number" data-projection-display="handdraw_line_width_px" min="1" max="64" step="1" value="2" disabled />
+            </div>
+      </div>
+      <p class="ew-projection-note" data-i18n="projection_handdraw_note"></p>
+      <div class="ew-projection-status" data-projection-status role="status"></div>
+      <button type="button" class="btn-ghost btn-sm btn-block" data-projection-reset data-i18n="projection_reset" disabled>Restablecer estilo</button>
+    </div>
+  </details>
 </div>
 
 <div class="drawer-sec" id="designPreviewSection">
@@ -1327,6 +1458,9 @@
   <script src="/static/sensing_panel.js?v=21"></script>
   <script src="/static/sensing_viewer.js?v=16"></script>
   <script src="/static/projector_panel.js?v=17"></script>
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/projection_renderer.js?v=1"></script>
+  <script src="/static/projection_settings.js?v=1"></script>
+  <script src="/static/layer_panel.js?v=1"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

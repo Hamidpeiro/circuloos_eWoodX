@@ -2011,3 +2011,218 @@ body:has(#projectorStatusDot:is(.starting, .stopping)) .kiosk-console #operatorP
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* ============================================================
+   eWoodX — Native projection settings and shared Layers view
+   Scoped additions: retain existing kiosk and sensing layout.
+   ============================================================ */
+
+.stage-views.layers-view {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.ew-layers-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--white);
+}
+
+.ew-layers-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 14px 18px;
+  background: var(--beige);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.ew-layer-color-mode-field {
+  flex: 0 1 190px;
+  min-width: 110px;
+}
+
+.ew-layers-toolbar .ew-projection-status {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ew-layers-main-panel {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 14px 18px 22px;
+}
+
+:is(.ew-layers-main-panel, .ew-layer-drawer-panel) {
+  --layer-columns: 44px minmax(65px, 1fr) 56px 66px minmax(74px, .65fr) minmax(62px, auto);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ew-layer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ew-layer-heading .label-caps {
+  color: var(--ink);
+  margin: 0;
+}
+
+.ew-layer-summary {
+  font-family: var(--font-mono);
+  font-size: .73rem;
+  color: var(--neutral);
+  white-space: nowrap;
+}
+
+.ew-layer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ew-layer-toolbar button { min-height: 30px; }
+
+.ew-layer-grid-header, .ew-layer-row {
+  display: grid;
+  grid-template-columns: var(--layer-columns);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ew-layer-grid-header {
+  padding: 3px 7px;
+  font-size: .67rem;
+  line-height: 1.25;
+  color: var(--neutral);
+  border-bottom: 1px solid var(--border);
+}
+
+.ew-layer-grid-header > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ew-layer-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ew-layer-row {
+  background: var(--beige);
+  border: 1px solid var(--border);
+  padding: 6px;
+  min-height: 46px;
+}
+
+.ew-layer-row.ew-layer-off { background: var(--white); }
+.ew-layer-off .ew-layer-name { color: var(--neutral); }
+.ew-layer-row .ew-layer-visible {
+  accent-color: var(--ink);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  justify-self: center;
+  cursor: pointer;
+}
+
+.ew-layer-label { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.ew-layer-name {
+  font-family: var(--font-mono);
+  font-size: .79rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ew-layer-count { color: var(--neutral); font-size: .67rem; white-space: nowrap; }
+.ew-layer-source {
+  display: grid;
+  place-items: center;
+  height: 22px;
+  width: 25px;
+  justify-self: center;
+  border: 1px solid var(--border);
+  color: var(--neutral);
+  font-size: .75rem;
+  border-radius: 2px;
+}
+.ew-layer-source-unknown { background: var(--white); }
+
+.ew-layer-color,
+.ew-projection-settings input[type="color"] {
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 2px 3px;
+  border: 1px solid var(--border);
+  background: var(--white);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.ew-layer-color { max-width: 46px; justify-self: center; }
+.ew-layer-row .ew-layer-role { min-width: 0; font-size: .74rem; padding: 5px 4px; }
+.ew-layer-row .ew-layer-isolate { min-width: 0; font-size: .7rem; padding: 6px 5px; justify-content: center; white-space: normal; }
+.ew-layer-isolate.is-active { background: var(--ink); color: var(--white); border-color: var(--ink); }
+.ew-layer-note, .ew-projection-note, .ew-projection-status {
+  color: var(--neutral);
+  font-size: .73rem;
+  line-height: 1.45;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ew-layer-warning { color: var(--taupe-dark); }
+.ew-layer-empty {
+  font-size: .82rem;
+  color: var(--neutral);
+  text-align: center;
+  padding: 28px 12px;
+  border: 1px dashed var(--border);
+}
+.ew-layer-drawer-panel {
+  --layer-columns: 24px minmax(42px, 1fr) 32px 38px minmax(58px, .7fr) minmax(42px, auto);
+}
+.ew-layer-drawer-panel :is(.ew-layer-grid-header, .ew-layer-row) { gap: 4px; padding: 5px 3px; }
+.ew-layer-drawer-panel .ew-layer-grid-header { font-size: .61rem; }
+.ew-layer-drawer-panel .ew-layer-name { font-size: .72rem; }
+.ew-layer-drawer-panel .ew-layer-count { font-size: .62rem; }
+.ew-layer-drawer-panel .ew-layer-isolate { font-size: .64rem; padding: 4px 3px; }
+.ew-projection-settings .field { min-width: 0; }
+.ew-projection-settings .field label { overflow-wrap: anywhere; }
+.ew-projection-settings .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ew-projection-settings .ew-projection-divider { border-top: 1px solid var(--border); }
+.ew-projection-settings :is(input, select):disabled { opacity: .6; cursor: not-allowed; }
+.ew-layer-row :is(input, select):disabled { opacity: .6; cursor: not-allowed; }
+
+/* One extra navigation tab without changing the existing operator console. */
+@media (min-width: 769px) and (max-width: 1250px) {
+  .topbar .nav-tabs { gap: 10px; }
+  .topbar { gap: 10px; padding-inline: 12px; }
+  .topbar-left { gap: 8px; }
+  .topbar .nav-tab { font-size: .76rem; white-space: nowrap; }
+}
+@media (max-width: 1000px) {
+  .stage-views.layers-view { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+  .ew-layers-main-panel { padding: 10px; --layer-columns: 28px minmax(50px, 1fr) 40px 42px minmax(60px, .7fr) minmax(50px, auto); }
+  .ew-layers-main-panel :is(.ew-layer-grid-header, .ew-layer-row) { gap: 4px; }
+  .ew-layers-toolbar { padding: 10px; flex-wrap: wrap; gap: 8px; }
+  .ew-layers-toolbar .ew-projection-status { flex: 1 1 180px; }
+}
+@media (max-width: 768px) {
+  .stage-views.layers-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, .9fr) minmax(160px, 1.1fr); }
+  .ew-layers-pane { border-left: none; border-top: 1px solid var(--border); }
+}
+
+.ew-layer-drawer-panel .ew-layer-visible-heading { text-align: center; font-size: .75rem; }

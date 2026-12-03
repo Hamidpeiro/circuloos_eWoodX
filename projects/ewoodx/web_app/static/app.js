@@ -385,6 +385,11 @@
     },
   };
 
+  // Projection settings and layer controls supply their own trilingual labels.
+  for (const [code, messages] of Object.entries(window.eWoodXProjectionSettings.i18n)) {
+    if (I18N[code]) Object.assign(I18N[code], messages);
+  }
+
   const urlParams = new URLSearchParams(location.search);
   let lang = urlParams.get("lang") || localStorage.getItem("ewoodx_lang") || "es";
   if (!I18N[lang]) lang = "es";
@@ -677,7 +682,9 @@
     }
 
     $("stageHint").textContent =
-      currentView === "parts"
+      currentView === "layers"
+        ? t("hint_layers")
+        : currentView === "parts"
         ? t("hint_parts")
         : mc.mode === "mosaic"
         ? t("hint_mosaic")
@@ -812,6 +819,7 @@
 
     $("rasterDisplayControls").classList.toggle("hidden", !(d && d.has_raster));
     renderLayerList(d);
+    window.eWoodXProjectionSettings.render(state);
     updatePartsPanel();
   }
 
@@ -1135,38 +1143,9 @@
     el.value = String(val);
   }
 
-  function renderLayerList(design) {
-    const sec = $("layersSection");
-    const list = $("layerList");
-    if (!design || !design.layers || !design.layers.length) {
-      sec.classList.add("hidden");
-      return;
-    }
-    sec.classList.remove("hidden");
-    list.innerHTML = "";
-    design.layers.forEach((ly) => {
-      const row = document.createElement("div");
-      row.className = "layer-row";
-      row.innerHTML = `
-        <div class="layer-left">
-          <input type="checkbox" ${ly.visible ? "checked" : ""} />
-          <span class="layer-dot" style="background:${ly.color || "#B83A2E"}"></span>
-          <span class="layer-name" title="${ly.name}">${ly.name} (${ly.entity_count})</span>
-        </div>
-        <select class="layer-role">
-          <option value="cut" ${ly.role === "cut" ? "selected" : ""}>Cut</option>
-          <option value="mill" ${ly.role === "mill" ? "selected" : ""}>Mill</option>
-          <option value="points" ${ly.role === "points" ? "selected" : ""}>Points</option>
-        </select>
-      `;
-      row.querySelector("input").addEventListener("change", (ev) => {
-        postJson("/api/design/layer", { name: ly.name, visible: ev.target.checked });
-      });
-      row.querySelector("select").addEventListener("change", (ev) => {
-        postJson("/api/design/layer", { name: ly.name, role: ev.target.value });
-      });
-      list.appendChild(row);
-    });
+  function renderLayerList(_design) {
+    // Shared view of server-owned layer state in the Layers tab and drawer.
+    window.eWoodXLayerPanel.render(state);
   }
 
   // -------------------------------------------------------------------
@@ -1810,6 +1789,7 @@
     const th = state.workspace.table_height_mm;
     const pad = 26;
     const scale = Math.min((w - pad * 2) / tw, (h - pad * 2) / th);
+    if (!Number.isFinite(scale) || scale <= 0) { ctx.restore(); return; }
     const ox = (w - tw * scale) * 0.5;
     const oy = (h - th * scale) * 0.5;
 
@@ -1840,8 +1820,12 @@
       });
     }
 
-    // Board contour on dark surface
-    if (state.projector_display.show_board_contour) {
+    // Current effective projection payload, including sensed geometry.
+    const effectivePreview = state.projection_preview;
+    if (effectivePreview) {
+      window.eWoodXProjectionRenderer.drawSensed(ctx, effectivePreview, scale);
+    } else if (state.projector_display.show_board_contour) {
+      // Compatibility fallback for a pre-integration Python backend.
       state.board.contours_mm.forEach((contour) => {
         if (contour.length < 3) return;
         ctx.beginPath();
@@ -1905,6 +1889,17 @@
       ctx.restore();
     }
 
+    // Use Python's already-resolved projection objects and remaining legacy
+    // channels. The raster above is deliberately still managed by its cache.
+    // Do not also draw the old hardcoded joint/seam/hatch/label channels.
+    if (effectivePreview) {
+      window.eWoodXProjectionRenderer.drawEffective(ctx, effectivePreview, scale);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Legacy preview fallback only.
     // Overlap Trim Waste Polygons (masks out already-projected overlap side + amber offcut hatch!)
     const trimPolys = pg.overlap_trim_polygons || [];
     if (trimPolys.length) {
@@ -2335,6 +2330,9 @@
       view === "split"
     );
 
+    sv.classList.toggle("layers-view", view === "layers");
+    $("layersPane").classList.toggle("hidden", view !== "layers");
+
     // Design overview is visible only in
     // Split and Table views.
 
@@ -2343,12 +2341,11 @@
       !["split", "overview"].includes(view)
     );
 
-    // Design projector preview is visible only
-    // in Split and Projector views.
+    // The Layers view reuses the same operator projector preview canvas.
 
     $("previewPane").classList.toggle(
       "hidden",
-      !["split", "projector"].includes(view)
+      !["split", "projector", "layers"].includes(view)
     );
 
     // Existing OpenCV sandbox view.
@@ -2815,6 +2812,8 @@
   window.addEventListener("keydown", (ev) => {
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
     if (!state) return;
+    // Layer management must not trigger drawing edits or tile progression.
+    if (currentView === "layers" && ev.key !== "Escape") return;
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
       if (state.can_undo_design && state.can_edit_design) {
         ev.preventDefault();
@@ -3402,6 +3401,25 @@
     ws.onclose = () => setTimeout(connectWS, 1500);
   }
 
+  // Both new UI modules share the existing app state, request helper and
+  // WebSocket. Serialize their mutations without adding another connection.
+  let projectionUiQueue = Promise.resolve();
+  function postProjectionUi(url, body, expectedDesignId) {
+    const operation = projectionUiQueue.then(() => {
+      if (expectedDesignId !== undefined && (state?.design?.design_id ?? null) !== expectedDesignId) {
+        throw new Error(t("layers_design_changed"));
+      }
+      return postJson(url, body);
+    });
+    projectionUiQueue = operation.catch(() => {});
+    return operation;
+  }
+  const projectionUi = {
+    post: postProjectionUi, getState: () => state, t, toast: showToast,
+  };
+  window.eWoodXProjectionSettings.bind(projectionUi);
+  window.eWoodXLayerPanel.bind(projectionUi);
+
   applyLanguage(lang);
   if (
     [
@@ -3410,6 +3428,7 @@
       "sensing",
       "projector",
       "parts",
+      "layers",
       "opencv",
     ].includes(currentView)
   ) {
