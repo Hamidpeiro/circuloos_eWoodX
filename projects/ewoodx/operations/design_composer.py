@@ -68,6 +68,7 @@ from projects.ewoodx.operations.design.sample_scenarios import (
 from projects.ewoodx.operations.design.projection_styles import (
     DEFAULT_PROJECTION_STYLE,
     normalize_projection_style,
+    build_table_preview_objects,
 )
 
 from projects.ewoodx.operations.projection.handdraw_objects import (
@@ -844,6 +845,40 @@ class EWoodXDesignComposer:
             )
         )
 
+        # -----------------------------------------------------
+        # Full design Table preview
+        # -----------------------------------------------------
+
+        table_preview = {
+            "projection_objects": (
+                build_table_preview_objects(
+                    world_design=mosaic_result.get(
+                        "world_design",
+                        {},
+                    ),
+
+                    projection_style=(
+                        self.projector_display.get(
+                            "projection_style"
+                        )
+                    ),
+
+                    colors={
+                        key: ewoodx_payload[key]
+
+                        for key in (
+                            "cut_color",
+                            "mill_color",
+                            "point_color",
+                            "label_color",
+                        )
+
+                        if key in ewoodx_payload
+                    },
+                )
+            ),
+        }
+
         return {
             "revision": self.revision,
             "workspace": {
@@ -863,6 +898,10 @@ class EWoodXDesignComposer:
             # Effective projection geometry and styling
             # shared with the native physical projection.
             "projection_preview": projection_preview,
+
+            # Full, unclipped design geometry for
+            # the interactive Table view.
+            "table_preview": table_preview,
 
             "stream": self.stream_bridge.status(),
             "sandbox": self.sandbox.status() if self.sandbox is not None else {"enabled": False},

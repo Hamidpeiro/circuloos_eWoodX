@@ -938,3 +938,147 @@ def build_design_projection_object(
         return None
 
     return item
+
+# =============================================================
+# Full design table preview
+# =============================================================
+
+def build_table_preview_objects(
+    world_design: dict[str, Any],
+    projection_style: dict[str, Any] | None = None,
+    colors: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Build styled objects for the full design Table view.
+
+    Unlike physical projection objects, these objects are not
+    clipped to the active board, tile or fabrication region.
+
+    The existing world design geometry already contains:
+        - transformed workspace coordinates
+        - layer visibility filtering
+        - effective layer roles and colors
+        - transformed source styles
+
+    This function is independent of the physical projector
+    payload and does not modify the supplied world geometry.
+    """
+
+    settings = normalize_projection_style(
+        projection_style
+    )
+
+    colors = colors or {}
+
+    objects: list[dict[str, Any]] = []
+
+    # ---------------------------------------------------------
+    # Full design polylines
+    # ---------------------------------------------------------
+
+    for pl in world_design.get(
+        "polylines",
+        [],
+    ):
+
+        points = pl.get("points", [])
+
+        if len(points) < 2:
+            continue
+
+        record = {
+            "id": pl.get("id"),
+            "type": "polyline",
+
+            "name": pl.get("name"),
+            "layer": pl.get("layer"),
+            "part_id": pl.get("part_id"),
+            "part_name": pl.get("part_name"),
+
+            "role": pl.get("role", "cut"),
+            "color": pl.get("color"),
+
+            "points_mm": points,
+            "closed": bool(
+                pl.get("closed", False)
+            ),
+
+            "source_style": (
+                pl.get("source_style") or {}
+            ),
+
+            # Full, unclipped polyline.
+            "path_offset_mm": 0.0,
+        }
+
+        item = build_design_projection_object(
+            record=record,
+            settings=settings,
+            colors=colors,
+        )
+
+        if item is not None:
+
+            objects.append(item)
+
+    # ---------------------------------------------------------
+    # Full design points
+    # ---------------------------------------------------------
+
+    for pt in world_design.get(
+        "points",
+        [],
+    ):
+
+        position = pt.get("pos")
+
+        if position is None or len(position) < 2:
+            continue
+
+        record = make_position_record(
+            source=pt,
+            position_mm=position,
+            kind="point",
+        )
+
+        item = build_design_projection_object(
+            record=record,
+            settings=settings,
+            colors=colors,
+        )
+
+        if item is not None:
+
+            objects.append(item)
+
+    # ---------------------------------------------------------
+    # Full design text
+    # ---------------------------------------------------------
+
+    for lb in world_design.get(
+        "labels",
+        [],
+    ):
+
+        position = lb.get("pos")
+
+        if position is None or len(position) < 2:
+            continue
+
+        record = make_position_record(
+            source=lb,
+            position_mm=position,
+            kind="text",
+        )
+
+        item = build_design_projection_object(
+            record=record,
+            settings=settings,
+            colors=colors,
+        )
+
+        if item is not None:
+
+            objects.append(item)
+
+    return objects
