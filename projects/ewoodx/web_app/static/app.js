@@ -1260,6 +1260,51 @@
     return nearestId;
   }
 
+  // Draw full-design objects using the same Python-resolved styles as projection.
+  // Keep the Table's light drafting surface and editing overlays independent.
+  function drawTablePreviewObjects(ctx, objects, zoom, dpr) {
+    const renderer = window.eWoodXProjectionRenderer;
+    const ordered = objects
+      .filter(o => o && typeof o === "object" && o.visible !== false)
+      .sort((a, b) => (Number.isFinite(a.z_index) ? a.z_index : 0) -
+                      (Number.isFinite(b.z_index) ? b.z_index : 0));
+
+    // Only the Table gets a subtle contrast halo for very light colors (e.g.
+    // white projected source lines). The resolved geometry color is not changed.
+    function needsContrastHalo(object) {
+      const color = object.style?.color;
+      if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) return false;
+      const r = parseInt(color.slice(1, 3), 16);
+      const g = parseInt(color.slice(3, 5), 16);
+      const b = parseInt(color.slice(5, 7), 16);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b >= 210;
+    }
+
+    // The shared renderer accepts at most 4096 objects per call. Batch in
+    // z-order so the full design is not truncated at the projector's limit.
+    const batchLimit = 4096;
+    for (let start = 0; start < ordered.length;) {
+      const halo = needsContrastHalo(ordered[start]);
+      let end = start + 1;
+      while (end < ordered.length && end - start < batchLimit &&
+             needsContrastHalo(ordered[end]) === halo) end++;
+
+      ctx.save();
+      try {
+        if (halo) {
+          ctx.shadowColor = "rgba(17, 17, 17, 0.85)";
+          ctx.shadowBlur = Math.max(1, 2 * dpr);
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+        }
+        renderer.drawObjects(ctx, ordered.slice(start, end), zoom);
+      } finally {
+        ctx.restore();
+      }
+      start = end;
+    }
+  }
+
   function renderOverview() {
     if (!state || $("overviewPane").classList.contains("hidden")) return;
     const { w, h, dpr } = resizeCanvas(overviewCanvas);
@@ -1344,10 +1389,24 @@
         ctx.restore();
       }
 
-      // Vector polylines: selected elements get a distinct outline.
+      // The Python Table preview contains full, unclipped design geometry.
+      // An empty array is authoritative (e.g. all layers hidden), not a fallback.
+      const tableObjects = state.table_preview?.projection_objects;
+      const useTablePreview = Array.isArray(tableObjects) &&
+        typeof window.eWoodXProjectionRenderer?.drawObjects === "function";
+      if (useTablePreview) {
+        drawTablePreviewObjects(ctx, tableObjects, cam.zoom, dpr);
+      }
+
+      // Preserve the existing yellow/black selection outline above the styled
+      // design. Without the new backend field, keep the old geometry renderer.
+      const selectedInTable = useTablePreview && state.selected_element_id != null &&
+        tableObjects.some(o => o && o.visible !== false && o.type === "polyline" &&
+          o.id === state.selected_element_id);
       (m.world_design.polylines || []).forEach((pl) => {
         if (!pl.points || pl.points.length < 2) return;
         const selected = !!pl.id && pl.id === state.selected_element_id;
+        if (useTablePreview && (!selected || !selectedInTable)) return;
         ctx.beginPath();
         ctx.moveTo(pl.points[0][0], pl.points[0][1]);
         for (let i = 1; i < pl.points.length; i++) {
@@ -1387,15 +1446,18 @@
         ctx.restore();
       }
 
-      // Vector points
-      const pr = 4.5 / cam.zoom;
-      ctx.strokeStyle = "#266B47";
-      ctx.lineWidth = 1.4 / cam.zoom;
-      (m.world_design.points || []).forEach((pt) => {
-        ctx.beginPath();
-        ctx.arc(pt.pos[0], pt.pos[1], pr, 0, Math.PI * 2);
-        ctx.stroke();
-      });
+      // Legacy vector points only. With table_preview, the shared renderer
+      // has already drawn points and imported text along with the polylines.
+      if (!useTablePreview) {
+        const pr = 4.5 / cam.zoom;
+        ctx.strokeStyle = "#266B47";
+        ctx.lineWidth = 1.4 / cam.zoom;
+        (m.world_design.points || []).forEach((pt) => {
+          ctx.beginPath();
+          ctx.arc(pt.pos[0], pt.pos[1], pr, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+      }
 
       // -------------------------------------------------------------
       // 2. Progressive Mode: Hatched Eliminated / Completed Boards!
