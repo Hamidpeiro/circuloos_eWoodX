@@ -70,6 +70,11 @@ from projects.ewoodx.operations.design.projection_styles import (
     normalize_projection_style,
 )
 
+from projects.ewoodx.operations.projection.handdraw_objects import (
+    build_handdraw_projection_objects,
+    DEFAULT_HANDDRAW_LINE_WIDTH_PX,
+)
+
 from projects.ewoodx.operations.design.sandbox_runtime import (
     EWoodXSandbox,
 )
@@ -123,14 +128,26 @@ class ProjectorDisplayRequest(BaseModel):
     show_board_contour: bool | None = None
     show_hud: bool | None = None
     blanked: bool | None = None
+
     mirror_x: bool | None = None
     mirror_y: bool | None = None
+
     fine_offset_x_mm: float | None = None
     fine_offset_y_mm: float | None = None
+
     raster_mode: str | None = None
     raster_opacity: float | None = None
+
     line_width_px: float | None = None
+
+    # Effective design projection styling.
     projection_style: dict[str, Any] | None = None
+
+    # Independent handdraw projection settings.
+    show_handdraw: bool | None = None
+    handdraw_color_mode: str | None = None
+    handdraw_color: str | None = None
+    handdraw_line_width_px: int | None = None
 
 
 class LayerUpdateRequest(BaseModel):
@@ -138,6 +155,14 @@ class LayerUpdateRequest(BaseModel):
     visible: bool | None = None
     role: str | None = None
     color: str | None = None
+
+class LayerVisibilityRequest(BaseModel):
+    """
+    Update the visibility of multiple drawing layers
+    in a single backend operation.
+    """
+
+    visibility: dict[str, bool]
 
 
 class DxfUnitRequest(BaseModel):
@@ -429,6 +454,18 @@ class EWoodXDesignComposer:
             "projection_style": copy.deepcopy(
                 DEFAULT_PROJECTION_STYLE
             ),
+            # Independent sensed geometry display.
+            "show_handdraw": True,
+
+            # "class" uses the detector class colors.
+            # "custom" uses the configured RGB color.
+            "handdraw_color_mode": "class",
+
+            "handdraw_color": "#FFFFFF",
+
+            "handdraw_line_width_px": (
+                DEFAULT_HANDDRAW_LINE_WIDTH_PX
+            ),
         }
 
         self.revision: int = 0
@@ -590,6 +627,129 @@ class EWoodXDesignComposer:
             "opacity": opacity,
         }
 
+    @staticmethod
+    def _build_projection_preview(
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        Build a lightweight browser representation of
+        the effective physical projection payload.
+
+        All geometry and styles have already been
+        resolved by the Python backend.
+
+        The browser should only interpret these
+        drawing instructions.
+
+        Encoded raster image data is intentionally
+        excluded because the web application already
+        manages raster images independently.
+        """
+
+        preview_fields = (
+            # Sensed timber geometry.
+            "contour_mm",
+            "corners_mm",
+            "holes_mm",
+            "defects",
+
+            # Legacy fabrication geometry.
+            "cut_geo",
+            "mill_geo",
+            "points_geo",
+            "labels",
+
+            # Effective generic projection objects.
+            "projection_objects",
+
+            # Legacy geometry colors.
+            "timber_color",
+            "cut_color",
+            "mill_color",
+            "point_color",
+            "label_color",
+
+            # Legacy geometry styling.
+            "cut_thickness_px",
+            "mill_thickness_px",
+            "drill_radius_px",
+            "label_scale",
+            "label_thickness",
+
+            # Measurement information.
+            "timber_id",
+            "thickness_mm",
+
+            # Independent sensed geometry settings.
+            "show_handdraw",
+            "handdraw_color",
+            "handdraw_line_width_px",
+            "hand_drawn_shape_count",
+        )
+
+        preview = {
+            field: payload[field]
+            for field in preview_fields
+            if field in payload
+        }
+
+        # Ensure the main geometry collections
+        # are always available to the browser.
+
+        for field in (
+            "contour_mm",
+            "corners_mm",
+            "holes_mm",
+            "defects",
+            "cut_geo",
+            "mill_geo",
+            "points_geo",
+            "labels",
+            "projection_objects",
+        ):
+
+            preview.setdefault(
+                field,
+                [],
+            )
+
+        # Reuse the same conversion helper as the
+        # physical projector renderer.
+        #
+        # This prevents the browser from having to
+        # independently interpret handdraw detection
+        # classes, shape types or colors.
+
+        if payload.get("show_handdraw", True):
+
+            preview["handdraw_objects"] = (
+                build_handdraw_projection_objects(
+                    shapes=payload.get(
+                        "hand_drawn_shapes",
+                        [],
+                    ),
+
+                    color=payload.get(
+                        "handdraw_color"
+                    ),
+
+                    line_width_px=payload.get(
+                        "handdraw_line_width_px",
+                        DEFAULT_HANDDRAW_LINE_WIDTH_PX,
+                    ),
+                )
+            )
+
+        else:
+
+            preview["handdraw_objects"] = []
+
+        preview["handdraw_object_count"] = len(
+            preview["handdraw_objects"]
+        )
+
+        return preview
+
     def _compute_snapshot_locked(self) -> dict[str, Any]:
         mosaic_result = MosaicEngine.compute(
             design=self.design,
@@ -643,6 +803,47 @@ class EWoodXDesignComposer:
             ),
         )
 
+        # -----------------------------------------------------
+        # Independent handdraw projection settings
+        # -----------------------------------------------------
+
+        display = self.projector_display
+
+        ewoodx_payload["show_handdraw"] = bool(
+            display.get(
+                "show_handdraw",
+                True,
+            )
+        )
+
+        ewoodx_payload["handdraw_color"] = (
+            display.get(
+                "handdraw_color",
+                "#FFFFFF",
+            )
+            if display.get(
+                "handdraw_color_mode"
+            ) == "custom"
+            else None
+        )
+
+        ewoodx_payload["handdraw_line_width_px"] = int(
+            display.get(
+                "handdraw_line_width_px",
+                DEFAULT_HANDDRAW_LINE_WIDTH_PX,
+            )
+        )
+
+        # -----------------------------------------------------
+        # Effective browser projection representation
+        # -----------------------------------------------------
+
+        projection_preview = (
+            self._build_projection_preview(
+                ewoodx_payload
+            )
+        )
+
         return {
             "revision": self.revision,
             "workspace": {
@@ -654,7 +855,15 @@ class EWoodXDesignComposer:
             "transform": self.transform.to_dict(),
             "mosaic_config": self.mosaic.to_dict(),
             "mosaic": mosaic_result,
-            "projector_display": copy.deepcopy(self.projector_display),
+
+            "projector_display": copy.deepcopy(
+                self.projector_display
+            ),
+
+            # Effective projection geometry and styling
+            # shared with the native physical projection.
+            "projection_preview": projection_preview,
+
             "stream": self.stream_bridge.status(),
             "sandbox": self.sandbox.status() if self.sandbox is not None else {"enabled": False},
             "rescan": copy.deepcopy(self.last_rescan),
@@ -678,6 +887,11 @@ class EWoodXDesignComposer:
                         "hand_drawn_shapes",
                         [],
                     )
+                ),
+                "handdraw_projection_objects": (
+                    projection_preview[
+                        "handdraw_object_count"
+                    ]
                 ),
                 "projection_object_count": len(
                     ewoodx_payload.get(
@@ -1426,6 +1640,74 @@ class EWoodXDesignComposer:
                     break
         return self._notify_change()
 
+    def update_layer_visibility(
+        self,
+        req: LayerVisibilityRequest,
+    ) -> dict[str, Any]:
+        """
+        Update the visibility of multiple drawing layers
+        in a single operation.
+
+        Intended for:
+            - Show all layers
+            - Hide all layers
+            - Isolate selected layers
+            - Restore previous layer visibility
+
+        No changes are made to:
+            - Source styling
+            - Layer colors
+            - Fabrication roles
+            - Imported geometry
+            - Design placement
+        """
+
+        with self._lock:
+
+            if self.design is None:
+
+                raise ValueError(
+                    "No design loaded."
+                )
+
+            layers_by_name = {
+                layer["name"]: layer
+                for layer in self.design.layers
+            }
+
+            # Validate the complete request before
+            # changing any layer.
+
+            unknown_layers = (
+                set(req.visibility.keys())
+                - set(layers_by_name.keys())
+            )
+
+            if unknown_layers:
+
+                raise ValueError(
+                    "Unknown drawing layers: "
+                    + ", ".join(
+                        sorted(unknown_layers)
+                    )
+                )
+
+            # Apply all requested visibility changes
+            # before recomputing the projection.
+
+            for name, visible in (
+                req.visibility.items()
+            ):
+
+                layers_by_name[name][
+                    "visible"
+                ] = bool(visible)
+
+        # One recomputation and publication for the
+        # complete visibility update.
+
+        return self._notify_change()
+
     def set_selected_element(
         self,
         req: DesignElementSelectionRequest,
@@ -1846,8 +2128,27 @@ class EWoodXDesignComposer:
 
         return self._notify_change()
 
-    def update_projector_display(self, req: ProjectorDisplayRequest) -> dict[str, Any]:
+    def update_projector_display(
+        self,
+        req: ProjectorDisplayRequest,
+    ) -> dict[str, Any]:
+        """
+        Update projection display configuration.
+
+        Existing display properties, effective design
+        styling and sensed handdraw styling remain
+        independently configurable.
+
+        A single notification recomputes and publishes
+        the updated effective projection payload.
+        """
+
         with self._lock:
+
+            # -------------------------------------------------
+            # Existing display settings
+            # -------------------------------------------------
+
             for field_name in (
                 "show_board_contour",
                 "show_hud",
@@ -1860,9 +2161,21 @@ class EWoodXDesignComposer:
                 "raster_opacity",
                 "line_width_px",
             ):
-                val = getattr(req, field_name)
+
+                val = getattr(
+                    req,
+                    field_name,
+                )
+
                 if val is not None:
-                    self.projector_display[field_name] = val
+
+                    self.projector_display[
+                        field_name
+                    ] = val
+
+            # -------------------------------------------------
+            # Effective design projection styling
+            # -------------------------------------------------
 
             if req.projection_style is not None:
 
@@ -1882,6 +2195,77 @@ class EWoodXDesignComposer:
                 ] = normalize_projection_style(
                     current_style
                 )
+
+            # -------------------------------------------------
+            # Independent handdraw visibility
+            # -------------------------------------------------
+
+            if req.show_handdraw is not None:
+
+                self.projector_display[
+                    "show_handdraw"
+                ] = bool(
+                    req.show_handdraw
+                )
+
+            # -------------------------------------------------
+            # Handdraw color mode
+            # -------------------------------------------------
+
+            if req.handdraw_color_mode in (
+                "class",
+                "custom",
+            ):
+
+                self.projector_display[
+                    "handdraw_color_mode"
+                ] = req.handdraw_color_mode
+
+            # -------------------------------------------------
+            # Custom handdraw color
+            # -------------------------------------------------
+
+            if req.handdraw_color is not None:
+
+                color = (
+                    req.handdraw_color
+                    .strip()
+                    .upper()
+                )
+
+                valid_color = (
+                    len(color) == 7
+                    and color.startswith("#")
+                    and all(
+                        char in "0123456789ABCDEF"
+                        for char in color[1:]
+                    )
+                )
+
+                if valid_color:
+
+                    self.projector_display[
+                        "handdraw_color"
+                    ] = color
+
+            # -------------------------------------------------
+            # Handdraw stroke width
+            # -------------------------------------------------
+
+            if req.handdraw_line_width_px is not None:
+
+                self.projector_display[
+                    "handdraw_line_width_px"
+                ] = max(
+                    1,
+                    min(
+                        64,
+                        int(
+                            req.handdraw_line_width_px
+                        ),
+                    ),
+                )
+
         return self._notify_change()
 
     def get_processed_raster_png(self, mode: str = "original") -> bytes:

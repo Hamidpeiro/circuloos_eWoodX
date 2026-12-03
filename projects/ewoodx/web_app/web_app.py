@@ -16,6 +16,7 @@ from projects.ewoodx.operations.design_composer import (
     DxfUnitRequest,
     EWoodXDesignComposer,
     LayerUpdateRequest,
+    LayerVisibilityRequest,
     MosaicUpdateRequest,
     PartToggleRequest,
     PdfPageRequest,
@@ -590,6 +591,30 @@ def create_app(
             return JSONResponse(session.update_layer(req))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/design/layers/visibility")
+    async def update_layer_visibility(
+        req: LayerVisibilityRequest,
+    ) -> JSONResponse:
+        """
+        Update multiple drawing layer visibility
+        settings in one operation.
+        """
+
+        try:
+
+            return JSONResponse(
+                session.update_layer_visibility(
+                    req
+                )
+            )
+
+        except ValueError as exc:
+
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
 
     @app.get("/api/design/raster")
     async def get_design_raster(mode: str = Query("original")) -> Response:
