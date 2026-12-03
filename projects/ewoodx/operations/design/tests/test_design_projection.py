@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import unittest
 
+import ezdxf
 import numpy as np
+import pymupdf as fitz
 from PIL import Image, ImageDraw
 
 from projects.ewoodx.operations.design.design_parsers import (
@@ -26,6 +29,7 @@ from projects.ewoodx.operations.design.mosaic_engine import (
     clip_polyline_to_rect,
     effective_scale,
     point_in_polygon,
+    scaled_design_to_workspace,
     workspace_to_scaled_design,
 )
 from projects.ewoodx.operations.design.sample_scenarios import (
@@ -41,6 +45,14 @@ from projects.ewoodx.operations.design_composer import (
     PartToggleRequest,
     RescanBoardRequest,
     TransformUpdateRequest,
+)
+from projects.ewoodx.operations.design.projection_styles import (
+    normalize_projection_style,
+    resolve_text_style,
+    transform_source_style,
+)
+from projects.ewoodx.operations.projection.projection_objects import (
+    ProjectionObjectRenderer,
 )
 from projects.ewoodx.operations.projection.projector_geometry import (
     ProjectorGeometry,
@@ -389,6 +401,230 @@ class TestDesignProjectionMiddleware(unittest.TestCase):
         util_after = after["mosaic"]["progressive"]["material_stats"]["utilization_pct"]
         self.assertAlmostEqual(jcut_len_after, jcut_len_before, delta=1.0)
         self.assertAlmostEqual(util_after, util_before, delta=0.5)
+
+
+class TestDesignCoordinateConvention(unittest.TestCase):
+
+    def test_dxf_preserves_y_up_geometry_and_text_rotation(self) -> None:
+        doc = ezdxf.new("R2010")
+        doc.header["$INSUNITS"] = 4
+        model = doc.modelspace()
+        model.add_lwpolyline([(-20, -30), (80, -30), (80, 10), (-5, 50)])
+        model.add_text(
+            "UP",
+            dxfattribs={
+                "insert": (0, 0),
+                "height": 5,
+                "rotation": 30,
+            },
+        )
+        buf = io.StringIO()
+        doc.write(buf)
+
+        design = parse_design_file(buf.getvalue().encode("utf-8"), "asymmetric.dxf")
+        np.testing.assert_allclose(
+            design.polylines[0]["points"],
+            [[0, 0], [100, 0], [100, 40], [15, 80]],
+            atol=0.01,
+        )
+        self.assertAlmostEqual(design.labels[0]["source_style"]["rotation_deg"], 30.0)
+
+    def test_pdf_vectors_and_text_follow_displayed_page_rotation(self) -> None:
+        unit = 25.4 / 72.0
+
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation):
+                with fitz.open() as doc:
+                    page = doc.new_page(width=200, height=100)
+                    page.draw_line((20, 15), (90, 45), color=(1, 0, 0))
+                    page.insert_text((25, 30), "UP")
+                    page.set_rotation(rotation)
+                    raw = doc.tobytes()
+
+                design = parse_design_file(raw, "asymmetric.pdf")
+                if rotation == 0:
+                    expected = [[20, 85], [90, 55]]
+                elif rotation == 90:
+                    expected = [[85, 180], [55, 110]]
+                elif rotation == 180:
+                    expected = [[180, 15], [110, 45]]
+                else:
+                    expected = [[15, 20], [45, 90]]
+
+                np.testing.assert_allclose(
+                    design.polylines[0]["points"],
+                    np.array(expected) * unit,
+                    atol=0.01,
+                )
+                record = design.metadata["source_text_records"][0]
+                self.assertAlmostEqual(
+                    record["source_style"]["rotation_deg"],
+                    (-rotation) % 360.0,
+                    places=5,
+                )
+
+                # The original raster is not flipped during parsing.
+                raster = Image.open(io.BytesIO(design.raster_png_bytes))
+                self.assertAlmostEqual(
+                    raster.width / raster.height,
+                    design.base_width_mm / design.base_height_mm,
+                    delta=0.02,
+                )
+
+    def test_vectorized_image_uses_bottom_left_origin(self) -> None:
+        img = Image.new("RGB", (100, 80), color="white")
+        ImageDraw.Draw(img).rectangle((10, 5, 30, 20), fill="black")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+
+        lines = vectorize_raster_contours(buf.getvalue(), 100.0, 80.0)
+        self.assertEqual(len(lines), 1)
+        points = lines[0]["points"]
+        self.assertAlmostEqual(min(p[1] for p in points), 60.0, delta=0.1)
+        self.assertAlmostEqual(max(p[1] for p in points), 75.0, delta=0.1)
+
+    def test_world_transform_rotation_and_inverse(self) -> None:
+        tr = DesignTransform(rotation_deg=90.0)
+        position = scaled_design_to_workspace(100, 30, 100, 60, tr)
+        np.testing.assert_allclose(position, [50, 80], atol=0.001)
+
+        for flip_x in (False, True):
+            for flip_y in (False, True):
+                tr = DesignTransform(
+                    offset_x_mm=15.0,
+                    offset_y_mm=32.0,
+                    rotation_deg=37.0,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                )
+                position = scaled_design_to_workspace(10, 40, 100, 60, tr)
+                original = workspace_to_scaled_design(*position, 100, 60, tr)
+                np.testing.assert_allclose(original, [10, 40], atol=0.002)
+
+    def test_mosaic_top_row_and_vertical_neighbor_registration(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="mosaic_2x2")
+        first = session.get_state_snapshot()
+        tiles = first["mosaic"]["tiles"]
+        self.assertEqual(first["coordinate_system"], "y_up")
+        self.assertGreater(tiles[0]["y0"], tiles[2]["y0"])
+        self.assertTrue(tiles[0]["has_bottom"])
+        self.assertTrue(tiles[2]["has_top"])
+
+        lower = session.update_mosaic(MosaicUpdateRequest(active_tile_index=2))
+
+        def label_world(state, name):
+            proj = state["mosaic"]["projection_geometry"]
+            label = next(lb for lb in proj["labels"] if lb["text"] == name)
+            return [
+                label["pos"][0] - proj["shift_x_mm"],
+                label["pos"][1] - proj["shift_y_mm"],
+            ]
+
+        for name in ("H1-C1A", "H1-C1B"):
+            np.testing.assert_allclose(
+                label_world(first, name),
+                label_world(lower, name),
+                atol=0.05,
+            )
+
+    def test_rotated_top_left_alignment(self) -> None:
+        session = DesignProjectorSession(start_with_test_scenario="fit_dxf")
+        session.update_transform(TransformUpdateRequest(rotation_deg=30.0))
+        state = session.update_transform(TransformUpdateRequest(action="align_top_left"))
+        design_bounds = state["mosaic"]["design_bounds"]
+        board_bounds = state["board"]["bounds"]
+        margin = state["mosaic_config"]["margin_mm"]
+        self.assertAlmostEqual(design_bounds["min_x"], board_bounds["min_x"] + margin, delta=0.05)
+        self.assertAlmostEqual(design_bounds["max_y"], board_bounds["max_y"] - margin, delta=0.05)
+
+    @staticmethod
+    def _y_up_projector() -> ProjectorRenderer:
+        # Synthetic calibrated view: positive world Y maps upward in pixels.
+        geometry = ProjectorGeometry(
+            homography=np.array([
+                [1.0, 0.0, 0.0],
+                [0.0, -1.0, 100.0],
+                [0.0, 0.0, 1.0],
+            ], dtype=np.float32),
+            projector_height_mm=2000.0,
+            projector_pos_x_mm=50.0,
+            projector_pos_y_mm=50.0,
+        )
+        return ProjectorRenderer(geometry=geometry)
+
+    def test_physical_raster_orientation_and_legacy_compatibility(self) -> None:
+        renderer = self._y_up_projector()
+        img = Image.new("RGBA", (20, 20), (0, 0, 255, 255))
+        ImageDraw.Draw(img).rectangle((0, 0, 19, 9), fill=(255, 0, 0, 255))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        raster = {
+            "encoding": "png_base64",
+            "png_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+            "opacity": 1.0,
+            "transform": {
+                "coordinate_system": "y_up",
+                "center_x_mm": 50.0,
+                "center_y_mm": 50.0,
+                "width_mm": 40.0,
+                "height_mm": 40.0,
+            },
+        }
+        canvas = np.zeros((101, 101, 3), dtype=np.uint8)
+        renderer._render_projection_raster(canvas, raster, 0.0)
+        np.testing.assert_array_equal(canvas[35, 40], [0, 0, 255])
+        np.testing.assert_array_equal(canvas[65, 40], [255, 0, 0])
+
+        raster["transform"]["rotation_deg"] = 90.0
+        canvas[:] = 0
+        renderer._render_projection_raster(canvas, raster, 0.0)
+        np.testing.assert_array_equal(canvas[50, 35], [0, 0, 255])
+        np.testing.assert_array_equal(canvas[50, 65], [255, 0, 0])
+
+        raster["transform"]["rotation_deg"] = 0.0
+        raster["transform"]["flip_y"] = True
+        canvas[:] = 0
+        renderer._render_projection_raster(canvas, raster, 0.0)
+        np.testing.assert_array_equal(canvas[35, 40], [255, 0, 0])
+
+        # An older external producer must keep the original mapping.
+        raster["transform"].pop("coordinate_system")
+        raster["transform"]["flip_y"] = False
+        canvas[:] = 0
+        renderer._render_projection_raster(canvas, raster, 0.0)
+        np.testing.assert_array_equal(canvas[35, 40], [255, 0, 0])
+
+    def test_source_text_orientation_and_reflection_parity(self) -> None:
+        renderer = ProjectionObjectRenderer(geometry=self._y_up_projector().geometry)
+        settings = normalize_projection_style({"text_size_mode": "source"})
+
+        for flip_x in (False, True):
+            for flip_y in (False, True):
+                source_style = transform_source_style(
+                    {"text_height_mm": 8.0, "rotation_deg": 0.0},
+                    rotation_deg=90.0,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                )
+                style = resolve_text_style(
+                    {"role": "reference", "source_style": source_style},
+                    settings,
+                    {},
+                )
+                command = renderer._prepare_text({"position_mm": [50, 50], "text": "F"}, style)
+                corners = command["physical_text"]["world_corners"]
+                right = corners[1] - corners[0]
+                down = corners[3] - corners[0]
+                self.assertGreater(right[1] * (-1 if flip_x else 1), 0.0)
+                self.assertGreater(down[0] * (-1 if flip_y else 1), 0.0)
+                self.assertEqual(style["mirrored"], flip_x ^ flip_y)
+
+        legacy = renderer._prepare_text(
+            {"position_mm": [50, 50], "text": "F"},
+            {"text_height_mm": 8.0, "rotation_deg": 0.0},
+        )
+        corners = legacy["physical_text"]["world_corners"]
+        self.assertGreater(corners[3][1], corners[0][1])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ Conventions:
     - Geometric dimensions use millimeters.
     - CAD lineweights use plotting millimeters.
     - Rotation uses design-local coordinates (+X right,
-      +Y down).
+      +Y up).
     - Colors use RGB hexadecimal strings.
     - Missing source properties are omitted.
     - Raster-derived geometry is explicitly identified
@@ -1040,10 +1040,10 @@ def _extract_dxf_text_style(
             rotation
         )
 
-        # The existing DXF parser inverts Y during
-        # geometry normalization.
+        # Design-local coordinates preserve CAD's +Y-up
+        # orientation during geometry normalization.
         result["rotation_deg"] = (
-            -rotation
+            rotation
         ) % 360.0
 
     style_name = str(
@@ -1144,7 +1144,7 @@ def _extract_dxf_text_style(
         ):
 
             # Original CAD position, before
-            # normalization and Y inversion.
+            # design-local normalization.
             result[
                 "source_alignment_point_mm"
             ] = align_point
@@ -1812,6 +1812,17 @@ def extract_pdf_text_records(
 
     records = []
 
+    rect = page.rect
+    matrix = page.rotation_matrix
+
+    def to_design(x: float, y: float) -> list[float]:
+        point = fitz.Point(x, y) * matrix
+
+        return [
+            (point.x - rect.x0) * unit_scale,
+            (rect.y1 - point.y) * unit_scale,
+        ]
+
     try:
 
         text_flags = int(
@@ -1868,10 +1879,16 @@ def extract_pdf_text_records(
 
             else:
 
+                origin = to_design(0.0, 0.0)
+                endpoint = to_design(
+                    direction[0],
+                    direction[1],
+                )
+
                 rotation = math.degrees(
                     math.atan2(
-                        direction[1],
-                        direction[0],
+                        endpoint[1] - origin[1],
+                        endpoint[0] - origin[0],
                     )
                 ) % 360.0
 
@@ -1890,12 +1907,13 @@ def extract_pdf_text_records(
 
                 position = _point_xy(
                     span.get("origin"),
-                    unit_scale,
                 )
 
                 if position is None:
 
                     continue
+
+                position = to_design(*position)
 
                 style = _new_style(
                     source_format="pdf",
@@ -1996,9 +2014,19 @@ def extract_pdf_text_records(
                         for value in values
                     ):
 
+                        x0, y0, x1, y1 = values
+                        corners = [
+                            to_design(x0, y0),
+                            to_design(x1, y0),
+                            to_design(x1, y1),
+                            to_design(x0, y1),
+                        ]
+
                         style["bbox_mm"] = [
-                            value * unit_scale
-                            for value in values
+                            min(p[0] for p in corners),
+                            min(p[1] for p in corners),
+                            max(p[0] for p in corners),
+                            max(p[1] for p in corners),
                         ]
 
                 records.append({

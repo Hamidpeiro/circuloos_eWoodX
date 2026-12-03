@@ -121,6 +121,15 @@
     return hasAny;
   }
 
+  // Draw screen-readable labels within the +Y-up world transform.
+  function drawWorldText(ctx, text, x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, -1);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
   function render() {
     const dpr = window.devicePixelRatio || 1;
     const w = window.innerWidth;
@@ -144,11 +153,11 @@
     const th = state.workspace.table_height_mm;
     const scale = Math.min(w / tw, h / th);
     const ox = (w - tw * scale) * 0.5;
-    const oy = (h - th * scale) * 0.5;
+    const oy = (h + th * scale) * 0.5;
 
     ctx.save();
     ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
+    ctx.scale(scale, -scale);
 
     if (state.projector_display.mirror_x || state.projector_display.mirror_y) {
       ctx.translate(tw * 0.5, th * 0.5);
@@ -214,7 +223,7 @@
       ctx.globalAlpha = state.projector_display.raster_opacity ?? 0.9;
       ctx.translate(rt.center_x_mm, rt.center_y_mm);
       ctx.rotate((rt.rotation_deg * Math.PI) / 180);
-      ctx.scale(rt.flip_x ? -1 : 1, rt.flip_y ? -1 : 1);
+      ctx.scale(rt.flip_x ? -1 : 1, rt.flip_y ? 1 : -1);
       ctx.drawImage(
         rasterCache.img,
         -rt.width_mm * 0.5,
@@ -250,7 +259,7 @@
         ctx.font = `600 ${12 / scale}px "JetBrains Mono", monospace`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(I18N[lang].trim_word, tcx / poly.length, tcy / poly.length);
+        drawWorldText(ctx, I18N[lang].trim_word, tcx / poly.length, tcy / poly.length);
       }
       ctx.restore();
     });
@@ -345,7 +354,7 @@
       ctx.fillStyle = "#111111";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(lbl, mx, my);
+      drawWorldText(ctx, lbl, mx, my);
       ctx.restore();
     });
 
@@ -366,7 +375,7 @@
     ctx.font = `500 ${14 / scale}px "JetBrains Mono", monospace`;
     (pg.labels || []).forEach((lb) => {
       if (lb.text && lb.text.startsWith("CUT #")) return;
-      ctx.fillText(lb.text, lb.pos[0], lb.pos[1]);
+      drawWorldText(ctx, lb.text, lb.pos[0], lb.pos[1]);
     });
 
     ctx.restore();

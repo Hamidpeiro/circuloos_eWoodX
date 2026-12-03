@@ -940,6 +940,15 @@
     });
   }
 
+  // World geometry uses +Y up; Canvas glyphs use +Y down.
+  function drawWorldText(ctx, text, x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, -1);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
   function renderPartsCanvas() {
     if (!state || $("partsPane").classList.contains("hidden")) return;
     const { w, h, dpr } = resizeCanvas(partsCanvas);
@@ -969,11 +978,11 @@
     const spanY = Math.max(50, mb.height_mm);
     const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
     const ox = (w - spanX * scale) * 0.5 - mb.min_x * scale;
-    const oy = (h - spanY * scale) * 0.5 - mb.min_y * scale;
+    const oy = (h + spanY * scale) * 0.5 + mb.min_y * scale;
 
     ctx.save();
     ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
+    ctx.scale(scale, -scale);
 
     // Subtle Swiss architectural grid
     const gridStep = spanX > 1500 ? 200 : 100;
@@ -1004,12 +1013,12 @@
     ctx.strokeStyle = "#808080";
     ctx.lineWidth = 1 / scale;
     ctx.beginPath();
-    ctx.moveTo(mb.min_x, mb.min_y - dimOff);
-    ctx.lineTo(mb.max_x, mb.min_y - dimOff);
-    ctx.moveTo(mb.min_x, mb.min_y - dimOff - tick);
-    ctx.lineTo(mb.min_x, mb.min_y - dimOff + tick);
-    ctx.moveTo(mb.max_x, mb.min_y - dimOff - tick);
-    ctx.lineTo(mb.max_x, mb.min_y - dimOff + tick);
+    ctx.moveTo(mb.min_x, mb.max_y + dimOff);
+    ctx.lineTo(mb.max_x, mb.max_y + dimOff);
+    ctx.moveTo(mb.min_x, mb.max_y + dimOff - tick);
+    ctx.lineTo(mb.min_x, mb.max_y + dimOff + tick);
+    ctx.moveTo(mb.max_x, mb.max_y + dimOff - tick);
+    ctx.lineTo(mb.max_x, mb.max_y + dimOff + tick);
     // Left height dimension bar
     ctx.moveTo(mb.min_x - dimOff, mb.min_y);
     ctx.lineTo(mb.min_x - dimOff, mb.max_y);
@@ -1023,14 +1032,14 @@
     ctx.font = `600 ${11 / scale}px "JetBrains Mono", monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.fillText(`${Math.round(mb.width_mm)} mm`, mb.min_x + mb.width_mm * 0.5, mb.min_y - dimOff - 4 / scale);
+    drawWorldText(ctx, `${Math.round(mb.width_mm)} mm`, mb.min_x + mb.width_mm * 0.5, mb.max_y + dimOff + 4 / scale);
 
     ctx.save();
     ctx.translate(mb.min_x - dimOff - 6 / scale, mb.min_y + mb.height_mm * 0.5);
-    ctx.rotate(-Math.PI * 0.5);
+    ctx.rotate(Math.PI * 0.5);
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.fillText(`${Math.round(mb.height_mm)} mm`, 0, 0);
+    drawWorldText(ctx, `${Math.round(mb.height_mm)} mm`, 0, 0);
     ctx.restore();
     ctx.restore();
 
@@ -1119,7 +1128,7 @@
       ctx.fillStyle = isHighlighted || it.prepared ? "#FFFFFF" : isDimmed ? "#999999" : "#111111";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(lbl, cx, cy);
+      drawWorldText(ctx, lbl, cx, cy);
       ctx.restore();
     };
 
@@ -1186,11 +1195,11 @@
     const spanY = Math.max(200, maxY - minY + pad * 2);
     cam.zoom = Math.min(w / spanX, h / spanY);
     cam.panX = (w - (maxX - minX) * cam.zoom) * 0.5 - minX * cam.zoom;
-    cam.panY = (h - (maxY - minY) * cam.zoom) * 0.5 - minY * cam.zoom;
+    cam.panY = (h - (maxY - minY) * cam.zoom) * 0.5 + maxY * cam.zoom;
   }
 
-  const worldToScreen = (wx, wy) => [wx * cam.zoom + cam.panX, wy * cam.zoom + cam.panY];
-  const screenToWorld = (sx, sy) => [(sx - cam.panX) / cam.zoom, (sy - cam.panY) / cam.zoom];
+  const worldToScreen = (wx, wy) => [wx * cam.zoom + cam.panX, cam.panY - wy * cam.zoom];
+  const screenToWorld = (sx, sy) => [(sx - cam.panX) / cam.zoom, (cam.panY - sy) / cam.zoom];
 
   function clipToPolygons(context, polygons) {
     if (!polygons || !polygons.length) return false;
@@ -1321,11 +1330,11 @@
     // Subtle 200mm Swiss drafting grid
     ctx.save();
     ctx.translate(cam.panX, cam.panY);
-    ctx.scale(cam.zoom, cam.zoom);
+    ctx.scale(cam.zoom, -cam.zoom);
 
     const gridStep = 200;
-    const [vx0, vy0] = screenToWorld(0, 0);
-    const [vx1, vy1] = screenToWorld(w, h);
+    const [vx0, vy1] = screenToWorld(0, 0);
+    const [vx1, vy0] = screenToWorld(w, h);
     ctx.strokeStyle = "#F0ECE4";
     ctx.lineWidth = 1 / cam.zoom;
     ctx.beginPath();
@@ -1383,7 +1392,7 @@
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate((tr.rotation_deg * Math.PI) / 180);
-        ctx.scale(tr.flip_x ? -1 : 1, tr.flip_y ? -1 : 1);
+        ctx.scale(tr.flip_x ? -1 : 1, tr.flip_y ? 1 : -1);
         ctx.globalAlpha = 0.85;
         ctx.drawImage(rasterCache.overview.img, -sw * 0.5, -sh * 0.5, sw, sh);
         ctx.restore();
@@ -1508,11 +1517,11 @@
 
           // Crisp geometric checkmark (no emoji)
           const chkX = cx - 22 / cam.zoom;
-          const chkY = cy - 4 / cam.zoom;
+          const chkY = cy + 4 / cam.zoom;
           ctx.beginPath();
           ctx.moveTo(chkX, chkY);
-          ctx.lineTo(chkX + 4 / cam.zoom, chkY + 4 / cam.zoom);
-          ctx.lineTo(chkX + 11 / cam.zoom, chkY - 5 / cam.zoom);
+          ctx.lineTo(chkX + 4 / cam.zoom, chkY - 4 / cam.zoom);
+          ctx.lineTo(chkX + 11 / cam.zoom, chkY + 5 / cam.zoom);
           ctx.strokeStyle = isBeingReviewed ? "#F5F1E8" : "#266B47";
           ctx.lineWidth = 1.8 / cam.zoom;
           ctx.stroke();
@@ -1521,15 +1530,15 @@
           ctx.font = `700 ${12 / cam.zoom}px "JetBrains Mono", monospace`;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(`#${reg.index}`, cx - 4 / cam.zoom, cy - 5 / cam.zoom);
+          drawWorldText(ctx, `#${reg.index}`, cx - 4 / cam.zoom, cy + 5 / cam.zoom);
 
           ctx.fillStyle = isBeingReviewed ? "#D4CCC0" : "#6B6B6B";
           ctx.font = `500 ${9.5 / cam.zoom}px "JetBrains Mono", monospace`;
           ctx.textAlign = "center";
-          ctx.fillText(
+          drawWorldText(ctx, 
             `${Math.round(reg.board_length_mm)}×${Math.round(reg.board_width_mm)}`,
             cx,
-            cy + 9 / cam.zoom
+            cy - 9 / cam.zoom
           );
           ctx.restore();
         });
@@ -1557,19 +1566,19 @@
         const tagH = 20 / cam.zoom;
         ctx.setLineDash([]);
         ctx.fillStyle = isActive ? "#111111" : "#FFFFFF";
-        ctx.fillRect(tile.x0 + 6 / cam.zoom, tile.y0 + 6 / cam.zoom, tagW, tagH);
+        ctx.fillRect(tile.x0 + 6 / cam.zoom, tile.y1 - 6 / cam.zoom - tagH, tagW, tagH);
         ctx.strokeStyle = "#111111";
         ctx.lineWidth = 1 / cam.zoom;
-        ctx.strokeRect(tile.x0 + 6 / cam.zoom, tile.y0 + 6 / cam.zoom, tagW, tagH);
+        ctx.strokeRect(tile.x0 + 6 / cam.zoom, tile.y1 - 6 / cam.zoom - tagH, tagW, tagH);
 
         ctx.fillStyle = isActive ? "#FFFFFF" : "#111111";
         ctx.font = `600 ${11 / cam.zoom}px "JetBrains Mono", monospace`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(
+        drawWorldText(ctx, 
           `${tile.number}/${tile.total}`,
           tile.x0 + 6 / cam.zoom + tagW * 0.5,
-          tile.y0 + 6 / cam.zoom + tagH * 0.5
+          tile.y1 - 6 / cam.zoom - tagH + tagH * 0.5
         );
         ctx.restore();
       });
@@ -1620,7 +1629,7 @@
           const daStr = `${rs.d_angle_deg >= 0 ? "+" : ""}${rs.d_angle_deg.toFixed(1)}°`;
           const lbl = `${t("rescan_tag")} · ${dxStr}, ${dyStr} mm · ${daStr}`;
           const mx = x1 + 48 / cam.zoom;
-          const my = Math.max(y0, y1) + 24 / cam.zoom;
+          const my = Math.min(y0, y1) - 24 / cam.zoom;
           ctx.font = `700 ${10 / cam.zoom}px "JetBrains Mono", monospace`;
           const twLbl = ctx.measureText(lbl).width + 12 / cam.zoom;
           const thLbl = 18 / cam.zoom;
@@ -1629,7 +1638,7 @@
           ctx.fillStyle = "#FFFFFF";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(lbl, mx, my);
+          drawWorldText(ctx, lbl, mx, my);
           ctx.restore();
         }
       }
@@ -1740,7 +1749,7 @@
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(lbl, mx, my);
+        drawWorldText(ctx, lbl, mx, my);
         ctx.restore();
       });
     }
@@ -1775,7 +1784,7 @@
         const twLbl = ctx.measureText(lbl).width + 8 / cam.zoom;
         const thLbl = 15 / cam.zoom;
         const lx = fx + 9 / cam.zoom;
-        const ly = fy - 17 / cam.zoom;
+        const ly = fy + 17 / cam.zoom - thLbl;
         ctx.fillStyle = inherited ? "#266B47" : "#FFFFFF";
         ctx.fillRect(lx, ly, twLbl, thLbl);
         ctx.strokeStyle = "#266B47";
@@ -1784,7 +1793,7 @@
         ctx.fillStyle = inherited ? "#FFFFFF" : "#266B47";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(lbl, lx + 4 / cam.zoom, ly + thLbl * 0.5);
+        drawWorldText(ctx, lbl, lx + 4 / cam.zoom, ly + thLbl * 0.5);
         ctx.restore();
       };
 
@@ -1800,12 +1809,12 @@
       const ph = 20 / cam.zoom;
       ctx.save();
       ctx.fillStyle = "#111111";
-      ctx.fillRect(bb.min_x + 8 / cam.zoom, bb.min_y + 8 / cam.zoom, pw, ph);
+      ctx.fillRect(bb.min_x + 8 / cam.zoom, bb.max_y - 8 / cam.zoom - ph, pw, ph);
       ctx.fillStyle = "#FFFFFF";
       ctx.font = `700 ${11 / cam.zoom}px "JetBrains Mono", monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(numStr, bb.min_x + 8 / cam.zoom + pw * 0.5, bb.min_y + 8 / cam.zoom + ph * 0.5);
+      drawWorldText(ctx, numStr, bb.min_x + 8 / cam.zoom + pw * 0.5, bb.max_y - 8 / cam.zoom - ph + ph * 0.5);
       ctx.restore();
     }
 
@@ -1853,11 +1862,11 @@
     const scale = Math.min((w - pad * 2) / tw, (h - pad * 2) / th);
     if (!Number.isFinite(scale) || scale <= 0) { ctx.restore(); return; }
     const ox = (w - tw * scale) * 0.5;
-    const oy = (h - th * scale) * 0.5;
+    const oy = (h + th * scale) * 0.5;
 
     ctx.save();
     ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
+    ctx.scale(scale, -scale);
 
     // Table outline
     ctx.strokeStyle = "#2A2A2A";
@@ -1940,7 +1949,7 @@
       ctx.globalAlpha = state.projector_display.raster_opacity ?? 0.9;
       ctx.translate(rt.center_x_mm, rt.center_y_mm);
       ctx.rotate((rt.rotation_deg * Math.PI) / 180);
-      ctx.scale(rt.flip_x ? -1 : 1, rt.flip_y ? -1 : 1);
+      ctx.scale(rt.flip_x ? -1 : 1, rt.flip_y ? 1 : -1);
       ctx.drawImage(
         rasterCache.preview.img,
         -rt.width_mm * 0.5,
@@ -1993,7 +2002,7 @@
           ctx.font = `600 ${9.5 / scale}px "JetBrains Mono", monospace`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(t("trim_word"), tcx, tcy);
+          drawWorldText(ctx, t("trim_word"), tcx, tcy);
         }
         ctx.restore();
       });
@@ -2091,7 +2100,7 @@
       ctx.fillStyle = "#111111";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(lbl, mx, my);
+      drawWorldText(ctx, lbl, mx, my);
       ctx.restore();
     });
 
@@ -2114,7 +2123,7 @@
     ctx.font = `500 ${11.5 / scale}px "JetBrains Mono", monospace`;
     (pg.labels || []).forEach((lb) => {
       if (lb.text && lb.text.startsWith("CUT #")) return;
-      ctx.fillText(lb.text, lb.pos[0], lb.pos[1]);
+      drawWorldText(ctx, lb.text, lb.pos[0], lb.pos[1]);
     });
 
     ctx.restore();
@@ -2177,7 +2186,7 @@
       renderOverview();
     } else if (drag.mode === "design") {
       liveOffX = drag.startOffX + dxPx / cam.zoom;
-      liveOffY = drag.startOffY + dyPx / cam.zoom;
+      liveOffY = drag.startOffY - dyPx / cam.zoom;
       renderOverview();
       if (!dragTimer) {
         dragTimer = setTimeout(() => {
@@ -2248,7 +2257,7 @@
     const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
     cam.zoom = Math.max(0.05, Math.min(6.0, cam.zoom * factor));
     cam.panX = sx - wx * cam.zoom;
-    cam.panY = sy - wy * cam.zoom;
+    cam.panY = sy + wy * cam.zoom;
     renderOverview();
   });
 

@@ -881,6 +881,7 @@ class EWoodXDesignComposer:
 
         return {
             "revision": self.revision,
+            "coordinate_system": "y_up",
             "workspace": {
                 "table_width_mm": self.table_width_mm,
                 "table_height_mm": self.table_height_mm,
@@ -1124,11 +1125,11 @@ class EWoodXDesignComposer:
                     # safely inside the calibrated table bounds so operator can verify rigid tracking!
                     room_right = self.table_width_mm - 35.0 - old_b["max_x"]
                     room_left = old_b["min_x"] - 35.0
-                    room_down = self.table_height_mm - 35.0 - old_b["max_y"]
-                    room_up = old_b["min_y"] - 35.0
+                    room_up = self.table_height_mm - 35.0 - old_b["max_y"]
+                    room_down = old_b["min_y"] - 35.0
 
                     dx = min(90.0, max(25.0, room_right * 0.7)) if room_right >= room_left else -min(90.0, max(25.0, room_left * 0.7))
-                    dy = -min(45.0, max(15.0, room_up * 0.65)) if room_up >= room_down else min(45.0, max(15.0, room_down * 0.65))
+                    dy = min(45.0, max(15.0, room_up * 0.65)) if room_up >= room_down else -min(45.0, max(15.0, room_down * 0.65))
                     dang = 4.2 if self.board_summary["angle_deg"] <= 8.0 else -4.2
 
                     shifted = _rigid_shift_measurement(self.measurement, dx, dy, dang)
@@ -1215,8 +1216,18 @@ class EWoodXDesignComposer:
             (self.table_width_mm, self.table_height_mm),
             self.mosaic,
         )
-        self.transform.offset_x_mm = proj_win["x0"]
-        self.transform.offset_y_mm = proj_win["y0"]
+        # Align the upper design boundary with the upper projection
+        # window boundary so the first mosaic row remains topmost.
+        corners = transformed_design_corners(
+            self.design,
+            self.transform,
+        )
+        self.transform.offset_x_mm += (
+            proj_win["x0"] - min(p[0] for p in corners)
+        )
+        self.transform.offset_y_mm += (
+            proj_win["y1"] - max(p[1] for p in corners)
+        )
         self.mosaic.active_tile_index = 0
         if self.transform.locked_to_board:
             b = self.board_summary["bounds"]
@@ -2078,8 +2089,18 @@ class EWoodXDesignComposer:
                     self._center_design_on_board_locked()
                 elif req.action == "align_top_left":
                     b = self.board_summary["bounds"]
-                    self.transform.offset_x_mm = b["min_x"] + self.mosaic.margin_mm
-                    self.transform.offset_y_mm = b["min_y"] + self.mosaic.margin_mm
+                    corners = transformed_design_corners(
+                        self.design,
+                        self.transform,
+                    )
+                    self.transform.offset_x_mm += (
+                        b["min_x"] + self.mosaic.margin_mm
+                        - min(p[0] for p in corners)
+                    )
+                    self.transform.offset_y_mm += (
+                        b["max_y"] - self.mosaic.margin_mm
+                        - max(p[1] for p in corners)
+                    )
                 elif req.action == "align_board_angle":
                     self.transform.rotation_deg = self.board_summary["angle_deg"]
                     self._center_design_on_board_locked()

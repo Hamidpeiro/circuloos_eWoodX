@@ -464,9 +464,9 @@ class ProjectorRenderer:
             dtype=np.float32,
         )
 
-        # The browser's existing Design transform applies:
-        # translate -> rotate -> flip -> draw image.
-        # Reproduce that geometric convention here.
+        # Preserve explicit design reflections and rotation.
+        # Image pixels use +Y down; migrated Design payloads
+        # use +Y up in their local and workspace geometry.
         sx = -1.0 if transform.get("flip_x", False) else 1.0
         sy = -1.0 if transform.get("flip_y", False) else 1.0
 
@@ -479,6 +479,10 @@ class ProjectorRenderer:
             ],
             dtype=np.float64,
         )
+
+        # Unmarked payloads retain the existing raster mapping.
+        if transform.get("coordinate_system") == "y_up":
+            local_corners_mm[:, 1] *= -1.0
 
         local_corners_mm[:, 0] *= sx
         local_corners_mm[:, 1] *= sy

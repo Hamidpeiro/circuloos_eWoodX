@@ -20,7 +20,7 @@ DXF compatibility:
     - 3DFACE, SOLID, TRACE, MESH
 
 All resulting 2D coordinates use millimeters.
-DXF geometry is normalized to a top-left origin with +Y downward.
+Design geometry is normalized to a bottom-left origin with +Y upward.
 
 This module is project-specific and does not modify framework/.
 """
@@ -874,7 +874,7 @@ def parse_dxf_bytes(
     def normalize(point: list[float]) -> list[float]:
         return [
             round(point[0] - min_x, 3),
-            round(max_y - point[1], 3),
+            round(point[1] - min_y, 3),
         ]
 
     layers: dict[str, dict[str, Any]] = {}
@@ -1049,6 +1049,7 @@ def parse_pdf_bytes(
 
         page = doc[index]
         rect = page.rect
+        source_rect = rect * page.derotation_matrix
 
         width_mm = max(
             1.0,
@@ -1176,8 +1177,8 @@ def parse_pdf_bytes(
                     # Skip a full-page background rectangle.
                     if (
                         not stroke
-                        and abs((x1 - x0) - width_mm) < 1
-                        and abs((y1 - y0) - height_mm) < 1
+                        and abs((x1 - x0) - source_rect.width * PT_TO_MM) < 1
+                        and abs((y1 - y0) - source_rect.height * PT_TO_MM) < 1
                     ):
                         continue
 
@@ -1233,6 +1234,25 @@ def parse_pdf_bytes(
                     drawing.get("closePath", False)
                 )
             )
+
+        # PyMuPDF drawings use unrotated page coordinates, while
+        # the raster preview uses the displayed page orientation.
+        # Normalize both to the same bottom-left design frame.
+        for polyline in polylines:
+            points = []
+
+            for x, y in polyline["points"]:
+                point = (
+                    fitz.Point(x / PT_TO_MM, y / PT_TO_MM)
+                    * page.rotation_matrix
+                )
+
+                points.append([
+                    round((point.x - rect.x0) * PT_TO_MM, 3),
+                    round((rect.y1 - point.y) * PT_TO_MM, 3),
+                ])
+
+            polyline["points"] = points
 
         # Preserve PDF text and styling without
         # changing existing projected label behavior.
@@ -1498,7 +1518,7 @@ def vectorize_raster_contours(
         points = [
             [
                 round(float(p[0][0]) * scale_x, 2),
-                round(float(p[0][1]) * scale_y, 2),
+                round(base_height_mm - float(p[0][1]) * scale_y, 2),
             ]
             for p in approx
         ]

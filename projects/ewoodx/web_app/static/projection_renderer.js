@@ -200,6 +200,10 @@
     withContext(ctx, () => {
       ctx.translate(position[0], position[1]);
       if (physical > 0) ctx.rotate(rad(number(style.rotation_deg, 0)));
+      // All Design canvases now draw in +Y-up world coordinates.
+      // Convert glyph-local +Y down, preserving explicit source reflection.
+      const mirrored = physical > 0 && style.coordinate_system === "y_up" && style.mirrored;
+      ctx.scale(1, mirrored ? 1 : -1);
       // Match nominal cap height using browser font metrics. Hershey glyphs
       // are not available in Canvas; this is intentionally an approximation.
       ctx.font = '100px "JetBrains Mono", Consolas, monospace';
@@ -279,7 +283,7 @@
     corners.forEach((g, gi) => g.forEach((p, i) => {
       marker(ctx, p, { color, radius_px: 4, marker: "dot" }, scale);
       const name = corners.length === 1 ? `C${i + 1}` : `T${gi + 1}C${i + 1}`;
-      label(ctx, [p[0] + 6 / scale, p[1] - 6 / scale], name, { color, font_scale: 0.35 }, scale);
+      label(ctx, [p[0] + 6 / scale, p[1] + 6 / scale], name, { color, font_scale: 0.35 }, scale);
     }));
     for (const defect of list(preview.defects)) {
       if (!defect || typeof defect !== "object") continue;

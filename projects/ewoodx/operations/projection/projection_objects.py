@@ -1020,10 +1020,10 @@ class ProjectionObjectRenderer:
 
         Text position represents the baseline anchor.
 
-        Rotation is expressed in workspace coordinates:
-            +X right
-            +Y down
-            Positive rotation toward +Y
+        Rotation is expressed in workspace coordinates.
+        Marked Design text uses +X right, +Y up, and
+        counterclockwise positive rotation. Unmarked
+        text retains the existing +Y-down convention.
         """
 
         height_mm = self._number(
@@ -1145,6 +1145,16 @@ class ProjectionObjectRenderer:
             source_corners
             - np.array([anchor_x, anchor_y])
         ) * mm_per_pixel
+
+        # OpenCV glyph masks use +Y down. Convert only
+        # explicitly marked Design text to its +Y-up frame.
+        # The resolved baseline direction already includes
+        # reflection, so reflect its perpendicular for parity.
+        if style.get("coordinate_system") == "y_up":
+            local_corners[:, 1] *= -1.0
+
+            if style.get("mirrored", False):
+                local_corners[:, 1] *= -1.0
 
         angle = math.radians(rotation_deg)
 

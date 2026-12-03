@@ -812,6 +812,10 @@ def resolve_text_style(
     ):
 
         style["text_height_mm"] = height
+        style["coordinate_system"] = "y_up"
+        style["mirrored"] = bool(
+            source.get("mirrored", False)
+        )
 
         style["rotation_deg"] = _number(
             source.get("rotation_deg"),

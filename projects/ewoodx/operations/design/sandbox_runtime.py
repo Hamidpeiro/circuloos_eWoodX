@@ -100,7 +100,7 @@ def _build_simulated_homography() -> np.ndarray:
     return np.array(
         [
             [scale, 0.0, ox],
-            [0.0, scale, oy],
+            [0.0, -scale, oy + TABLE_HEIGHT_MM * scale],
             [0.0, 0.0, 1.0],
         ],
         dtype=np.float32,

@@ -45,7 +45,7 @@ MAX_GRID_DIM = 12
 
 @dataclass
 class DesignTransform:
-    """2D placement of a design in workspace millimeters."""
+    """2D placement in Y-up workspace mm, with counterclockwise rotation."""
 
     offset_x_mm: float = 0.0
     offset_y_mm: float = 0.0
@@ -1313,7 +1313,7 @@ def suggest_next_board_placement(
                 sliver_pen += 0.14 * eff_w * eff_h
             sc = useful - sliver_pen + tie_bonus * eff_w * eff_h
             if best_init is None or sc > best_init[0]:
-                best_init = (sc, 0.0, 0.0, eff_w, eff_h, rot_deg)
+                best_init = (sc, 0.0, scaled_h - eff_h, eff_w, eff_h, rot_deg)
         _, rx0, ry0, rw, rh, rot_deg = best_init
         return _map_rect_to_transform(rx0, ry0, rw, rh, rot_deg)
 
@@ -1399,10 +1399,10 @@ def suggest_next_board_placement(
             cy1 = max(cy0, min(gh, int(round(iy1 * sy))))
 
             # Pre-check flush Y conditions
-            flush_top = abs(y0) <= 6.0
-            flush_bot = abs(y1 - scaled_h) <= 6.0
+            flush_top = abs(y1 - scaled_h) <= 6.0
+            flush_bot = abs(y0) <= 6.0
             shares_y_band = any((abs(y0 - ry0) <= 12.0 and abs(y1 - ry1) <= 12.0) for _, ry0, _, ry1 in reg_boxes)
-            touches_y_reg = any((abs(y0 - ry1) <= ov + 12.0 or abs(y1 - ry0) <= ov + 12.0 or abs(y0 - ry0) <= 12.0) for _, ry0, _, ry1 in reg_boxes)
+            touches_y_reg = any((abs(y0 - ry1) <= ov + 12.0 or abs(y1 - ry0) <= ov + 12.0 or abs(y1 - ry1) <= 12.0) for _, ry0, _, ry1 in reg_boxes)
 
             for x0 in xs:
                 x1 = x0 + eff_w
@@ -1457,19 +1457,19 @@ def suggest_next_board_placement(
                 # 4. Penalize creating narrow unusable slivers along outer edges
                 rem_left = ix0
                 rem_right = scaled_w - ix1
-                rem_top = iy0
-                rem_bot = scaled_h - iy1
+                rem_top = scaled_h - iy1
+                rem_bot = iy0
                 if 15.0 < rem_right < sliver_min:
                     score -= 0.12 * board_area
                 if 15.0 < rem_bot < sliver_min:
                     score -= 0.12 * board_area
                 if 15.0 < rem_left < sliver_min and not any(rx1 >= ix0 - 8.0 for _, _, rx1, _ in reg_boxes):
                     score -= 0.10 * board_area
-                if 15.0 < rem_top < sliver_min and not any(ry1 >= iy0 - 8.0 for _, _, _, ry1 in reg_boxes):
+                if 15.0 < rem_top < sliver_min and not any(ry0 <= iy1 + 8.0 for _, ry0, _, _ in reg_boxes):
                     score -= 0.10 * board_area
 
                 # 5. Subtle reading-order & natural grain tie-breakers
-                score -= 0.015 * (iy0 / scaled_h) * board_area + 0.008 * (ix0 / scaled_w) * board_area
+                score -= 0.015 * ((scaled_h - iy1) / scaled_h) * board_area + 0.008 * (ix0 / scaled_w) * board_area
                 if is_primary_grain:
                     score += 0.004 * board_area
 
@@ -1866,12 +1866,12 @@ class MosaicEngine:
         if (c_max - c_min + 1) > MAX_GRID_DIM:
             c_max = c_min + MAX_GRID_DIM - 1
         if (r_max - r_min + 1) > MAX_GRID_DIM:
-            r_max = r_min + MAX_GRID_DIM - 1
+            r_min = r_max - MAX_GRID_DIM + 1
 
         raw_tiles: list[dict[str, Any]] = []
         grid_rows = r_max - r_min + 1
         grid_cols = c_max - c_min + 1
-        for r_idx, r in enumerate(range(r_min, r_max + 1)):
+        for r_idx, r in enumerate(range(r_max, r_min - 1, -1)):
             for c_idx, c in enumerate(range(c_min, c_max + 1)):
                 tx0 = proj_win["x0"] + c * step_x
                 ty0 = proj_win["y0"] + r * step_y
@@ -1908,8 +1908,8 @@ class MosaicEngine:
                     "has_content": has_content,
                     "has_left": c > c_min,
                     "has_right": c < c_max,
-                    "has_top": r > r_min,
-                    "has_bottom": r < r_max,
+                    "has_top": r < r_max,
+                    "has_bottom": r > r_min,
                 })
 
         if mosaic_cfg.skip_empty_tiles:
@@ -2152,7 +2152,7 @@ class MosaicEngine:
                                 points_geo.append([round(fx, 2), round(fy, 2)])
                                 labels_out.append({
                                     "text": fid["code"],
-                                    "pos": [round(fx + 10.0, 2), round(fy - 8.0, 2)],
+                                    "pos": [round(fx + 10.0, 2), round(fy + 8.0, 2)],
                                 })
 
                 # 2. Place alignment ticks directly along each JOINT CUT LINE (so cut edges match nose-to-nose!)
@@ -2194,14 +2194,14 @@ class MosaicEngine:
                     points_geo.append([round(wpos[0], 2), round(wpos[1], 2)])
                     labels_out.append({
                         "text": nf["code"],
-                        "pos": [round(wpos[0] + 10.0, 2), round(wpos[1] - 8.0, 2)],
+                        "pos": [round(wpos[0] + 10.0, 2), round(wpos[1] + 8.0, 2)],
                     })
 
                 # Clean board badge inside top-left of board
                 badge_num = reviewing_region_index if reviewing_region_index is not None else active_board_num
                 labels_out.append({
                     "text": f"#{badge_num}",
-                    "pos": [round(board_bounds[0] + 18.0, 2), round(board_bounds[1] + 28.0, 2)],
+                    "pos": [round(board_bounds[0] + 18.0, 2), round(board_bounds[3] - 28.0, 2)],
                 })
 
         elif mosaic_cfg.mode == "mosaic" and tiles:
@@ -2333,34 +2333,34 @@ class MosaicEngine:
                 if active_tile["has_right"]:
                     seam_wx = tx1 - half_ov
                     seam_lines.append([map_pt([seam_wx, ty0]), map_pt([seam_wx, ty1])])
-                    for suffix, wy in (("A", ty0 + tile_h * 0.25), ("B", ty0 + tile_h * 0.75)):
+                    for suffix, wy in (("A", ty1 - tile_h * 0.25), ("B", ty1 - tile_h * 0.75)):
                         pm = map_pt([seam_wx, wy])
                         points_geo.append(pm)
-                        labels_out.append({"text": f"V{c_num}-F{r_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] - 8.0, 2)]})
+                        labels_out.append({"text": f"V{c_num}-F{r_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] + 8.0, 2)]})
                 if active_tile["has_left"]:
                     seam_wx = tx0 + half_ov
                     seam_lines.append([map_pt([seam_wx, ty0]), map_pt([seam_wx, ty1])])
-                    for suffix, wy in (("A", ty0 + tile_h * 0.25), ("B", ty0 + tile_h * 0.75)):
+                    for suffix, wy in (("A", ty1 - tile_h * 0.25), ("B", ty1 - tile_h * 0.75)):
                         pm = map_pt([seam_wx, wy])
                         points_geo.append(pm)
-                        labels_out.append({"text": f"V{c_num - 1}-F{r_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] - 8.0, 2)]})
+                        labels_out.append({"text": f"V{c_num - 1}-F{r_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] + 8.0, 2)]})
                 if active_tile["has_bottom"]:
-                    seam_wy = ty1 - half_ov
-                    seam_lines.append([map_pt([tx0, seam_wy]), map_pt([tx1, seam_wy])])
-                    for suffix, wx in (("A", tx0 + tile_w * 0.25), ("B", tx0 + tile_w * 0.75)):
-                        pm = map_pt([wx, seam_wy])
-                        points_geo.append(pm)
-                        labels_out.append({"text": f"H{r_num}-C{c_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] - 8.0, 2)]})
-                if active_tile["has_top"]:
                     seam_wy = ty0 + half_ov
                     seam_lines.append([map_pt([tx0, seam_wy]), map_pt([tx1, seam_wy])])
                     for suffix, wx in (("A", tx0 + tile_w * 0.25), ("B", tx0 + tile_w * 0.75)):
                         pm = map_pt([wx, seam_wy])
                         points_geo.append(pm)
-                        labels_out.append({"text": f"H{r_num - 1}-C{c_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] - 8.0, 2)]})
+                        labels_out.append({"text": f"H{r_num}-C{c_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] + 8.0, 2)]})
+                if active_tile["has_top"]:
+                    seam_wy = ty1 - half_ov
+                    seam_lines.append([map_pt([tx0, seam_wy]), map_pt([tx1, seam_wy])])
+                    for suffix, wx in (("A", tx0 + tile_w * 0.25), ("B", tx0 + tile_w * 0.75)):
+                        pm = map_pt([wx, seam_wy])
+                        points_geo.append(pm)
+                        labels_out.append({"text": f"H{r_num - 1}-C{c_num}{suffix}", "pos": [round(pm[0] + 10.0, 2), round(pm[1] + 8.0, 2)]})
                 labels_out.append({
                     "text": f"MOSAICO {active_tile['number']}/{active_tile['total']} [{active_tile['code']}]",
-                    "pos": [round(px0 + 18.0, 2), round(py0 + 26.0, 2)],
+                    "pos": [round(px0 + 18.0, 2), round(py1 - 26.0, 2)],
                 })
         else:
             clip_rect = (
@@ -2488,6 +2488,7 @@ class MosaicEngine:
         raster_transform = None
         if design.has_raster:
             raster_transform = {
+                "coordinate_system": "y_up",
                 "center_x_mm": round(transform.offset_x_mm + scaled_w * 0.5 + shift_x, 3),
                 "center_y_mm": round(transform.offset_y_mm + scaled_h * 0.5 + shift_y, 3),
                 "width_mm": round(scaled_w, 3),
