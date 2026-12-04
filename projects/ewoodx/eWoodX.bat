@@ -12,7 +12,8 @@ REM ==========================================================
 set "CONDA_ROOT=%USERPROFILE%\anaconda3"
 set "CONDA_ENV=circuloos-ewoodx"
 
-set "PROJECT_ROOT=F:\07. IAAC_Internship & Works_2025-2026\16. eWoodX\circuloos_eWoodX"
+REM Resolve repository root relative to this batch file.
+for %%I in ("%~dp0..\..") do set "PROJECT_ROOT=%%~fI"
 
 REM ==========================================================
 REM Initialize Conda
