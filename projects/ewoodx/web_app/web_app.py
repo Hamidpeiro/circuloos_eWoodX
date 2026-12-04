@@ -51,6 +51,11 @@ from projects.ewoodx.web_app.projector_routes import (
     router as projector_process_router,
 )
 
+from projects.ewoodx.web_app.circuloos_routes import (
+    CirculoosWebSession,
+    router as circuloos_router,
+)
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # ---------------------------------------------------------------------
@@ -138,6 +143,9 @@ def create_app(
 
     app.state.process_manager = process_manager
 
+    # CIRCULOOS has an independent, lazily opened web session.
+    app.state.circuloos_session = CirculoosWebSession()
+
     if sandbox is not None:
         # Auto-connect middleware to the local sandbox EWoodXStreamHost
         session.connect_stream(
@@ -180,6 +188,12 @@ def create_app(
             process_manager.stop_all
         )
 
+        # Release only the CIRCULOOS web session and its optional client.
+        try:
+            await asyncio.to_thread(app.state.circuloos_session.close)
+        except Exception as exc:
+            print("[eWoodX] CIRCULOOS session cleanup error:", type(exc).__name__)
+
         # Stop the independent sandbox, if enabled.
         if sandbox is not None:
             sandbox.stop()
@@ -198,6 +212,10 @@ def create_app(
 
     app.include_router(
         projector_process_router
+    )
+
+    app.include_router(
+        circuloos_router
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

@@ -6,6 +6,7 @@
   <title>eWoodX</title>
   <link rel="stylesheet" href="/static/styles.css?v=25" />
   <link rel="stylesheet" href="/static/snapshot_workflow.css?v=1" />
+  <link rel="stylesheet" href="/static/circuloos_panel.css?v=1" />
 
 </head>
 <body>
@@ -37,6 +38,7 @@
         <span class="tab-count" id="layersTabCount">0/0</span>
       </button>
       <button class="nav-tab" data-view="styling" id="tabStylingView" data-i18n="width_view">Styling</button>
+      <button class="nav-tab" data-view="circuloos" id="tabCirculoosView">CIRCULOOS-RAMP</button>
       <button class="nav-tab hidden" id="tabOpencvView" data-view="opencv">OpenCV</button>
     </nav>
 
@@ -272,6 +274,166 @@
             </div>
           </details>
         </div>
+        <!-- Independent local material inventory and CIRCULOOS/RAMP operations. -->
+        <section class="ew-circuloos-pane hidden" id="circuloosPane" aria-label="CIRCULOOS-RAMP">
+          <div class="ew-cr-heading">
+            <div class="ew-cr-heading-copy">
+              <strong>CIRCULOOS-RAMP</strong>
+              <span class="ew-cr-muted" data-i18n="cr_subtitle">Finalized local materials · Explicit publication</span>
+            </div>
+            <span class="ew-cr-mode" id="crSessionMode">Offline</span>
+          </div>
+          <div class="ew-cr-message" id="crMessage" role="status" aria-live="polite"></div>
+          <div class="ew-cr-columns">
+            <div class="ew-cr-column ew-cr-inventory">
+              <details class="settings-fold ew-cr-card" open>
+                <summary data-i18n="cr_scope">Workspace & entry</summary>
+                <div class="settings-fold-content">
+                  <div class="field">
+                    <label for="crWorkspaceMode" data-i18n="cr_workspace_mode">Workspace mode</label>
+                    <select id="crWorkspaceMode">
+                      <option value="last" data-i18n="cr_last">Last used</option>
+                      <option value="existing" data-i18n="cr_existing">Existing</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="crWorkspace" data-i18n="cr_workspace">Workspace</label>
+                    <select id="crWorkspace" disabled></select>
+                  </div>
+                  <div class="field">
+                    <label for="crEntryMode" data-i18n="cr_entry_mode">Entry mode</label>
+                    <select id="crEntryMode">
+                      <option value="latest" data-i18n="cr_latest">Latest</option>
+                      <option value="existing" data-i18n="cr_existing">Existing</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="crEntry" data-i18n="cr_entry">Sensing entry</label>
+                    <select id="crEntry" disabled></select>
+                  </div>
+                  <button type="button" class="btn-ghost btn-sm btn-block" id="crRefreshScope" data-i18n="cr_refresh_scope">Refresh workspaces & entries</button>
+                  <details class="settings-fold ew-cr-nested">
+                    <summary data-i18n="cr_options">Session options</summary>
+                    <div class="settings-fold-content">
+                      <div class="field">
+                        <label for="crTenant" data-i18n="cr_tenant">Data platform tenant</label>
+                        <input type="text" id="crTenant" autocomplete="off" />
+                      </div>
+                      <label class="check-line" for="crIncludeThickness"><span data-i18n="cr_thickness">Include thickness in Wood</span><input type="checkbox" id="crIncludeThickness" /></label>
+                      <label class="check-line" for="crIncludeContext"><span data-i18n="cr_context">Include NGSI-LD context</span><input type="checkbox" id="crIncludeContext" /></label>
+                    </div>
+                  </details>
+                  <label class="check-line ew-cr-live-check" for="crAllowLive"><span data-i18n="cr_live_enable">Allow live publication when opening scope</span><input type="checkbox" id="crAllowLive" /></label>
+                  <p class="ew-cr-note" data-i18n="cr_live_hint">Session options apply on Open / apply scope. Offline by default; live publication requires confirmation in the local operator browser.</p>
+                  <div class="ew-cr-actions">
+                    <button type="button" class="btn-primary btn-sm" id="crOpen" disabled data-i18n="cr_open">Open / apply scope</button>
+                    <button type="button" class="btn-ghost btn-sm" id="crClose" disabled data-i18n="cr_close">Close session</button>
+                  </div>
+                  <div class="ew-cr-scope-info" id="crActiveScope" role="status"></div>
+                </div>
+              </details>
+
+              <details class="settings-fold ew-cr-card" open>
+                <summary><span data-i18n="cr_selection">Saved entity selection</span><span class="ew-cr-count" id="crCaptureCount">0</span></summary>
+                <div class="settings-fold-content">
+                  <div class="field">
+                    <label for="crEntityMode" data-i18n="cr_entity_mode">Entity mode</label>
+                    <select id="crEntityMode" disabled>
+                      <option value="latest" data-i18n="cr_follow">Follow latest saved</option>
+                      <option value="existing" data-i18n="cr_existing">Existing</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="crEntity" data-i18n="cr_capture">Capture entity</label>
+                    <select id="crEntity" disabled></select>
+                  </div>
+                  <div class="field">
+                    <label for="crMaterial" data-i18n="cr_material">Individual timber</label>
+                    <select id="crMaterial" disabled></select>
+                  </div>
+                  <button type="button" class="btn-ghost btn-sm btn-block" id="crRefreshSelection" disabled data-i18n="cr_refresh_selection">Refresh saved entities</button>
+                  <p class="ew-cr-note" id="crSelectionNote" role="status"></p>
+                  <div class="ew-cr-capture-info" id="crCaptureInfo"></div>
+                  <dl class="ew-cr-measurements" id="crMaterialInfo"></dl>
+                  <details class="settings-fold ew-cr-nested hidden" id="crSkippedPanel">
+                    <summary><span data-i18n="cr_skipped">Incomplete / excluded captures</span><span class="ew-cr-count" id="crSkippedCount">0</span></summary>
+                    <div class="settings-fold-content" id="crSkippedList"></div>
+                  </details>
+                </div>
+              </details>
+            </div>
+
+            <div class="ew-cr-column ew-cr-mapping">
+              <details class="settings-fold ew-cr-card" open>
+                <summary><span data-i18n="cr_wood">Wood material</span><span class="ew-cr-count" id="crWoodStatus">—</span></summary>
+                <div class="settings-fold-content">
+                  <div class="ew-cr-identity" id="crWoodUrn">—</div>
+                  <p class="ew-cr-note" id="crMappingNote"></p>
+                  <div class="ew-cr-actions">
+                    <button type="button" class="btn-secondary btn-sm" id="crPrepareWood" disabled data-i18n="cr_prepare">Prepare Wood</button>
+                    <button type="button" class="btn-ghost btn-sm" id="crPreviewWood" disabled data-i18n="cr_preview">Preview JSON</button>
+                    <button type="button" class="btn-primary btn-sm" id="crPublishWood" disabled data-i18n="cr_publish_wood">Publish Wood</button>
+                  </div>
+                  <details class="settings-fold ew-cr-nested" id="crRegistryPanel">
+                    <summary data-i18n="cr_registry">Registry & local paths</summary>
+                    <div class="settings-fold-content"><pre class="ew-cr-json" id="crRegistry">—</pre></div>
+                  </details>
+                </div>
+              </details>
+
+              <details class="settings-fold ew-cr-card" open>
+                <summary><span data-i18n="cr_ads">RAMP advertisements</span><span class="ew-cr-count" id="crAdCount">0</span></summary>
+                <div class="settings-fold-content">
+                  <div class="field">
+                    <label for="crAdvertisement" data-i18n="cr_saved_ad">Saved advertisement</label>
+                    <select id="crAdvertisement" disabled></select>
+                  </div>
+                  <div class="ew-cr-identity" id="crAdUrn">—</div>
+                  <div class="ew-cr-actions">
+                    <button type="button" class="btn-ghost btn-sm" id="crPreviewAd" disabled data-i18n="cr_preview">Preview JSON</button>
+                    <button type="button" class="btn-ghost btn-sm" id="crEditAd" disabled data-i18n="cr_edit_ad">Edit saved ad</button>
+                    <button type="button" class="btn-primary btn-sm" id="crPublishAd" disabled data-i18n="cr_publish_ad">Publish advertisement</button>
+                  </div>
+                  <p class="ew-cr-note" data-i18n="cr_ad_note">Publish the referenced Wood first. Registry status is the last verified publication, not a live synchronization check.</p>
+                  <details class="settings-fold ew-cr-nested">
+                    <summary data-i18n="cr_publish_options">Publication options</summary>
+                    <div class="settings-fold-content">
+                      <label class="check-line" for="crOverwrite"><span data-i18n="cr_overwrite">Allow overwrite for the next publication only</span><input type="checkbox" id="crOverwrite" disabled /></label>
+                      <p class="ew-cr-note" data-i18n="cr_publish_note">Publication uses the saved JSON, never unsaved form values. Every publication needs confirmation.</p>
+                    </div>
+                  </details>
+                </div>
+              </details>
+
+              <details class="settings-fold ew-cr-card" id="crEditorPanel" open>
+                <summary><span data-i18n="cr_ad_editor">Advertisement details</span><span class="ew-cr-count" id="crEditorMode">New</span></summary>
+                <div class="settings-fold-content">
+                  <p class="ew-cr-note" id="crLockHint" data-i18n="cr_lock_hint">Lock individual fields or groups to reuse their values for subsequent new advertisements. Unlock to change them.</p>
+                  <p class="ew-cr-draft-note hidden" id="crDraftNote" role="status"></p>
+                  <form id="crAdForm" novalidate>
+                    <div class="ew-cr-form-groups" id="crFormGroups"></div>
+                    <div class="ew-cr-actions ew-cr-editor-actions">
+                      <button type="button" class="btn-ghost btn-sm" id="crNewAd" data-i18n="cr_new_ad">New / reset draft</button>
+                      <button type="submit" class="btn-primary btn-sm" id="crSaveAd" disabled data-i18n="cr_create_ad">Create local advertisement</button>
+                    </div>
+                  </form>
+                  <p class="ew-cr-note" data-i18n="cr_quantity_note">Quantity and refMaterial come from the selected saved Wood payload; they are not editable here.</p>
+                </div>
+              </details>
+
+              <details class="settings-fold ew-cr-card" id="crPayloadPanel">
+                <summary data-i18n="cr_payload">Payload preview / result</summary>
+                <div class="settings-fold-content">
+                  <div class="ew-cr-preview-heading">
+                    <span class="ew-cr-identity" id="crPreviewLabel">—</span>
+                    <button type="button" class="btn-ghost btn-sm" id="crCopyJson" disabled data-i18n="cr_copy">Copy JSON</button>
+                  </div>
+                  <pre class="ew-cr-json ew-cr-payload" id="crPayload">—</pre>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
       </div>
 
       <footer class="stage-footer">
@@ -1521,6 +1683,7 @@
   <script src="/static/projection_settings.js?v=1"></script>
   <script src="/static/layer_panel.js?v=2"></script>
   <script src="/static/projection_widths.js?v=1"></script>
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/circuloos_panel.js?v=1"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>

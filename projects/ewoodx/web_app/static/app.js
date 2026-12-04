@@ -386,7 +386,7 @@
   };
 
   // Projection settings and layer controls supply their own trilingual labels.
-  for (const module of [window.eWoodXProjectionSettings, window.eWoodXProjectionWidths]) {
+  for (const module of [window.eWoodXProjectionSettings, window.eWoodXProjectionWidths, window.eWoodXCirculoosPanel]) {
     for (const [code, messages] of Object.entries(module.i18n)) {
       if (I18N[code]) Object.assign(I18N[code], messages);
     }
@@ -417,6 +417,7 @@
     renderOperatorSensing();
     renderOperatorSystem();
     renderOperatorProjector();
+    window.eWoodXCirculoosPanel?.setLanguage();
   }
 
   // -------------------------------------------------------------------
@@ -684,7 +685,9 @@
     }
 
     $("stageHint").textContent =
-      currentView === "styling"
+      currentView === "circuloos"
+        ? t("cr_hint")
+        : currentView === "styling"
         ? t("width_hint")
         : currentView === "layers"
         ? t("hint_layers")
@@ -2392,6 +2395,7 @@
   let dragDepth = 0;
   window.addEventListener("dragenter", (ev) => {
     ev.preventDefault();
+    if (currentView === "circuloos") return;
     dragDepth++;
     $("dropVeil").classList.remove("hidden");
   });
@@ -2405,6 +2409,7 @@
     ev.preventDefault();
     dragDepth = 0;
     $("dropVeil").classList.add("hidden");
+    if (currentView === "circuloos") return;
     const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
     if (file) handleFileUpload(file);
   });
@@ -2433,6 +2438,10 @@
     sv.classList.toggle("styling-view", view === "styling");
     $("layersPane").classList.toggle("hidden", view !== "layers");
     $("stylingPane").classList.toggle("hidden", view !== "styling");
+    $("circuloosPane").classList.toggle("hidden", view !== "circuloos");
+    window.eWoodXCirculoosPanel?.setActive(view === "circuloos");
+    $("cursorCoords").classList.toggle("hidden", view === "circuloos");
+    if (view === "circuloos") $("stageHint").textContent = t("cr_hint");
     syncOverviewCursor();
 
     // Design overview is visible only in
@@ -2927,7 +2936,7 @@
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
     if (!state) return;
     // Layer management must not trigger drawing edits or tile progression.
-    if (["layers", "styling"].includes(currentView) && ev.key !== "Escape") return;
+    if (["layers", "styling", "circuloos"].includes(currentView) && ev.key !== "Escape") return;
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
       if (state.can_undo_design && state.can_edit_design) {
         ev.preventDefault();
@@ -3540,6 +3549,7 @@
   window.eWoodXProjectionSettings.bind(projectionUi);
   window.eWoodXProjectionWidths.bind(projectionUi);
   window.eWoodXLayerPanel.bind(projectionUi);
+  window.eWoodXCirculoosPanel.bind({ t });
 
   applyLanguage(lang);
   if (
@@ -3551,6 +3561,7 @@
       "parts",
       "layers",
       "styling",
+      "circuloos",
       "opencv",
     ].includes(currentView)
   ) {
