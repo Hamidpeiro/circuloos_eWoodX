@@ -208,6 +208,16 @@ class CirculoosMappingService:
     # Wood mapping
     # ----------------------------------------------------------
 
+    def list_material_ids(
+        self,
+        capture_id: str,
+    ) -> list[str]:
+        """Discover the material keys in an existing capture."""
+
+        return self.wood_mapper.list_material_ids(
+            capture_id
+        )
+
     def prepare_wood(
         self,
         timber_id: str,

@@ -22,10 +22,14 @@ from typing import Any
 from framework.workspace import EntityManager
 
 from .entity_registry import CirculoosEntityRegistry
+from .material_measurements import (
+    MEASUREMENTS_FILE,
+    load_capture_materials,
+    select_material_measurement,
+)
 
 
 WOOD_PAYLOAD_FILE = "circuloos_wood.json"
-MEASUREMENTS_FILE = "measurements.json"
 
 WOOD_CONTEXT_URL = (
     "https://raw.githubusercontent.com/"
@@ -182,43 +186,39 @@ class CirculoosWoodMapper:
     ) -> tuple[Path, dict[str, Any]]:
         """Locate and read existing timber measurements."""
 
-        entity_root = self.registry._resolve_timber(
-            timber_id
+        capture_id, _ = (
+            self.registry.urn_generator.split_material_id(
+                timber_id
+            )
         )
 
-        measurements_path = (
-            entity_root / MEASUREMENTS_FILE
+        capture_root = self.registry._resolve_capture(
+            capture_id
         )
 
-        if not measurements_path.is_file():
-            raise FileNotFoundError(
-                f"Measurements file missing: "
-                f"{measurements_path}"
-            )
+        measurements = select_material_measurement(
+            capture_root,
+            timber_id,
+        )
 
-        with measurements_path.open(
-            "r",
-            encoding="utf-8",
-        ) as file:
-            measurements = json.load(file)
+        return capture_root, measurements
 
-        if not isinstance(measurements, dict):
-            raise ValueError(
-                "measurements.json must contain a JSON object."
-            )
+    def list_material_ids(
+        self,
+        capture_id: str,
+    ) -> list[str]:
+        """List individual material keys without creating mappings."""
 
-        measured_id = measurements.get("timber_id")
+        capture_root = self.registry._resolve_capture(
+            capture_id
+        )
 
-        if (
-            measured_id is not None
-            and measured_id != timber_id
-        ):
-            raise ValueError(
-                "Measurement timber ID does not match "
-                "the requested entity."
-            )
+        _, materials = load_capture_materials(
+            capture_root,
+            capture_id,
+        )
 
-        return entity_root, measurements
+        return list(materials)
 
     def build(
         self,
@@ -228,7 +228,7 @@ class CirculoosWoodMapper:
 
         timber_id = (
             self.registry.urn_generator
-            .validate_timber_id(timber_id)
+            .validate_material_id(timber_id)
         )
 
         # Validate the local measurements before creating
@@ -255,10 +255,19 @@ class CirculoosWoodMapper:
         thickness = None
 
         if self.include_thickness:
-            thickness = _positive_number(
-                measurements,
-                "timber_thickness_mm",
-            )
+            # Current sensing permits zero when thickness is
+            # unknown. Do not publish it as a physical dimension.
+            if not (
+                isinstance(measurements.get("timber_id"), int)
+                and measurements.get("timber_thickness_mm") == 0
+                and not isinstance(
+                    measurements.get("timber_thickness_mm"), bool
+                )
+            ):
+                thickness = _positive_number(
+                    measurements,
+                    "timber_thickness_mm",
+                )
 
         color = measurements.get(
             "color_hex"

@@ -197,11 +197,11 @@ class CirculoosRampMapper:
     ) -> dict[str, Any]:
         """Read the previously generated Wood payload."""
 
-        entity = self.entity_manager.load_entity(
+        entity_root = self.registry._resolve_timber(
             timber_id
         )
 
-        path = entity.root / WOOD_PAYLOAD_FILE
+        path = entity_root / WOOD_PAYLOAD_FILE
 
         if not path.is_file():
             raise FileNotFoundError(
@@ -495,12 +495,12 @@ class CirculoosRampMapper:
 
         sequence = advertisement["sequence"]
 
-        entity = self.entity_manager.load_entity(
+        entity_root = self.registry._resolve_timber(
             timber_id
         )
 
         output_path = (
-            entity.root
+            entity_root
             / f"circuloos_ramp_ad_AD-{sequence:03d}.json"
         )
 

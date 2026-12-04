@@ -95,6 +95,91 @@ class CirculoosURNGenerator:
 
         return timber_id
 
+    @classmethod
+    def split_material_id(
+        cls,
+        material_id: str,
+    ) -> tuple[str, int | None]:
+        """Resolve a material key to its capture ID and timber index.
+
+        The original unsuffixed key remains valid for legacy
+        and single-timber captures. A multi-timber key uses
+        the positive integer timber_id stored in measurements.
+        """
+
+        if not isinstance(material_id, str):
+            raise TypeError(
+                "material_id must be a string."
+            )
+
+        material_id = material_id.strip()
+
+        if _TIMBER_ID_PATTERN.fullmatch(material_id):
+            return material_id, None
+
+        capture_id, separator, suffix = (
+            material_id.rpartition("-")
+        )
+
+        if (
+            not separator
+            or not re.fullmatch(r"[0-9]{3,6}", suffix)
+        ):
+            raise ValueError(
+                f"Invalid eWoodX material ID: {material_id}"
+            )
+
+        capture_id = cls.validate_timber_id(capture_id)
+        timber_index = int(suffix)
+
+        if (
+            not 1 <= timber_index <= 999999
+            or suffix != f"{timber_index:03d}"
+        ):
+            raise ValueError(
+                f"Invalid timber index: {suffix}"
+            )
+
+        return capture_id, timber_index
+
+    @classmethod
+    def material_id(
+        cls,
+        capture_id: str,
+        timber_index: int | None = None,
+    ) -> str:
+        """Build a stable key without allocating a local entity."""
+
+        capture_id = cls.validate_timber_id(capture_id)
+
+        if timber_index is None:
+            return capture_id
+
+        if (
+            isinstance(timber_index, bool)
+            or not isinstance(timber_index, int)
+            or not 1 <= timber_index <= 999999
+        ):
+            raise ValueError(
+                "Timber index must be an integer from 1 to 999999."
+            )
+
+        return f"{capture_id}-{timber_index:03d}"
+
+    @classmethod
+    def validate_material_id(
+        cls,
+        material_id: str,
+    ) -> str:
+        capture_id, timber_index = cls.split_material_id(
+            material_id
+        )
+
+        return cls.material_id(
+            capture_id,
+            timber_index,
+        )
+
     @staticmethod
     def validate_ad_sequence(
         sequence: int,
@@ -124,7 +209,7 @@ class CirculoosURNGenerator:
     ) -> str:
         """Generate the Wood URN for an existing timber ID."""
 
-        timber_id = self.validate_timber_id(
+        timber_id = self.validate_material_id(
             timber_id
         )
 
@@ -145,7 +230,7 @@ class CirculoosURNGenerator:
         This method only formats an explicitly supplied number.
         """
 
-        timber_id = self.validate_timber_id(
+        timber_id = self.validate_material_id(
             timber_id
         )
 

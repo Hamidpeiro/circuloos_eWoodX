@@ -29,10 +29,16 @@ from projects.ewoodx.config.entity import (
 )
 
 from .urn_generator import CirculoosURNGenerator
+from .material_measurements import (
+    MEASUREMENTS_FILE,
+    load_capture_materials,
+    select_material_measurement,
+)
 
 
 REGISTRY_FILE = "circuloos_registry.json"
 REGISTRY_VERSION = 1
+MATERIALS_DIRECTORY = "circuloos_materials"
 
 STATUS_LOCAL_ONLY = "local_only"
 STATUS_PUBLISHED = "published"
@@ -132,11 +138,11 @@ class CirculoosEntityRegistry:
                 "CirculoosURNGenerator."
             )
 
-    def _resolve_timber(
+    def _resolve_capture(
         self,
         timber_id: str,
     ) -> Path:
-        """Resolve and validate an existing timber entity."""
+        """Resolve and validate an existing local capture entity."""
 
         timber_id = (
             self.urn_generator
@@ -165,6 +171,55 @@ class CirculoosEntityRegistry:
             )
 
         return entity.root
+
+    def _resolve_timber(
+        self,
+        timber_id: str,
+    ) -> Path:
+        """Resolve the directory for one material's adapter files.
+
+        Legacy and single-timber files stay in the original
+        entity directory. Multi-timber material files live in
+        separate subdirectories of that same capture.
+        This method does not create directories.
+        """
+
+        timber_id = self.urn_generator.validate_material_id(
+            timber_id
+        )
+        capture_id, timber_index = (
+            self.urn_generator.split_material_id(timber_id)
+        )
+
+        root = self._resolve_capture(capture_id)
+
+        if timber_index is None:
+            return root
+
+        select_material_measurement(
+            root,
+            timber_id,
+        )
+
+        # Do not silently duplicate a pre-existing, ambiguous
+        # capture-level registry for a multi-timber capture.
+        if (root / REGISTRY_FILE).exists():
+            raise ValueError(
+                "Multi-timber capture already has a capture-level "
+                "CIRCULOOS registry. Reconcile that existing "
+                "mapping before allocating individual materials."
+            )
+
+        material_root = (
+            root / MATERIALS_DIRECTORY / f"{timber_index:03d}"
+        )
+
+        if root.resolve() not in material_root.resolve().parents:
+            raise ValueError(
+                "Material directory is outside the capture."
+            )
+
+        return material_root
 
     def registry_path(
         self,
@@ -325,7 +380,7 @@ class CirculoosEntityRegistry:
 
         timber_id = (
             self.urn_generator
-            .validate_timber_id(timber_id)
+            .validate_material_id(timber_id)
         )
 
         path = self.registry_path(
@@ -356,7 +411,7 @@ class CirculoosEntityRegistry:
 
         timber_id = (
             self.urn_generator
-            .validate_timber_id(timber_id)
+            .validate_material_id(timber_id)
         )
 
         existing = self.load(
@@ -366,6 +421,27 @@ class CirculoosEntityRegistry:
         if existing is not None:
             return existing
 
+        capture_id, timber_index = (
+            self.urn_generator.split_material_id(timber_id)
+        )
+
+        if timber_index is None:
+
+            capture_root = self._resolve_capture(capture_id)
+
+            if (capture_root / MEASUREMENTS_FILE).is_file():
+
+                _, materials = load_capture_materials(
+                    capture_root,
+                    capture_id,
+                )
+
+                if timber_id not in materials:
+                    raise ValueError(
+                        "Select an individual material before "
+                        "creating a multi-timber registry."
+                    )
+
         data = self._new_registry(
             timber_id
         )
@@ -373,6 +449,12 @@ class CirculoosEntityRegistry:
         path = self.registry_path(
             timber_id
         )
+
+        if timber_index is not None:
+            path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
 
         # Exclusive creation avoids silently overwriting
         # a registry that appeared after the initial check.
