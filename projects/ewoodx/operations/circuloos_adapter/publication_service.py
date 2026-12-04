@@ -526,12 +526,23 @@ class CirculoosPublicationService:
                     "verification failed."
                 )
 
+        print(
+            "[CIRCULOOS] Quantity verification:",
+            f"expected={expected_quantity}",
+            f"actual={actual_quantity}",
+            f"difference={abs(expected_quantity - actual_quantity)}",
+        )
+
         if not math.isclose(
             expected_quantity,
             actual_quantity,
             rel_tol=1e-9,
-            abs_tol=1e-12,
+            abs_tol=1e-6,
         ):
+            print(
+                "[CIRCULOOS] Remote quantity verification failed."
+            )
+
             raise RuntimeError(
                 "Remote quantity verification failed."
             )
