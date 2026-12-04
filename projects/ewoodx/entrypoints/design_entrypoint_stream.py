@@ -91,6 +91,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Exit gracefully on 'q' or EOF on stdin (for the PySide6 process manager).",
     )
+    parser.add_argument(
+        "--close-with-browser",
+        action="store_true",
+        help=(
+            "Gracefully stop the application when "
+            "the last operator browser disconnects."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -102,6 +110,7 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(
         start_with_test_scenario=args.test_scenario,
         enable_sandbox=args.sandbox,
+        close_with_browser=args.close_with_browser,
     )
 
     print()
@@ -135,6 +144,31 @@ def main(argv: list[str] | None = None) -> None:
 
     config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
     server = uvicorn.Server(config)
+
+    # ---------------------------------------------------------
+    # Browser-controlled application shutdown
+    # ---------------------------------------------------------
+
+    if args.close_with_browser:
+
+        def request_browser_shutdown() -> None:
+
+            if server.should_exit:
+                return
+
+            print()
+            print(
+                "[eWoodX] Operator window disconnected."
+            )
+            print(
+                "[eWoodX] Shutting down application."
+            )
+
+            server.should_exit = True
+
+        app.state.browser_shutdown_callback = (
+            request_browser_shutdown
+        )
 
     if args.app_mode:
         def listen_for_shutdown() -> None:

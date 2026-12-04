@@ -65,6 +65,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 def create_app(
     start_with_test_scenario: str | None = None,
     enable_sandbox: bool = False,
+    close_with_browser: bool = False,
+    browser_close_grace_seconds: float = 10.0,
 ) -> FastAPI:
     app = FastAPI(
         title="eWoodX Design-to-Projection Middleware",
@@ -156,6 +158,43 @@ def create_app(
     ws_clients: set[WebSocket] = set()
     event_loop: asyncio.AbstractEventLoop | None = None
 
+    # ---------------------------------------------------------
+    # Operator browser lifecycle
+    # ---------------------------------------------------------
+
+    app.state.browser_shutdown_callback = None
+
+    operator_clients: set[WebSocket] = set()
+
+    browser_shutdown_task: asyncio.Task | None = None
+
+    async def shutdown_after_browser_disconnect() -> None:
+        """
+        Request application shutdown when no operator
+        browser reconnects within the grace period.
+        """
+
+        try:
+
+            await asyncio.sleep(
+                browser_close_grace_seconds
+            )
+
+            if operator_clients:
+                return
+
+            callback = (
+                app.state.browser_shutdown_callback
+            )
+
+            if callable(callback):
+
+                callback()
+
+        except asyncio.CancelledError:
+
+            return
+
     async def broadcast_state(snapshot: dict) -> None:
         message = json.dumps({"type": "state", "data": snapshot})
         for ws in list(ws_clients):
@@ -177,6 +216,16 @@ def create_app(
 
     @app.on_event("shutdown")
     async def _on_shutdown() -> None:
+
+        # Cancel any pending browser shutdown request.
+        if browser_shutdown_task is not None:
+
+            browser_shutdown_task.cancel()
+
+            await asyncio.gather(
+                browser_shutdown_task,
+                return_exceptions=True,
+            )
 
         # Stop Design's connection first.
         session.stop()
@@ -908,19 +957,79 @@ def create_app(
         )
 
     @app.websocket("/ws")
-    async def websocket_endpoint(ws: WebSocket) -> None:
+    async def websocket_endpoint(
+        ws: WebSocket,
+    ) -> None:
+
+        nonlocal browser_shutdown_task
+
         await ws.accept()
+
         ws_clients.add(ws)
+
+        # Only the main operator window controls
+        # the optional browser shutdown behaviour.
+        is_operator = (
+            close_with_browser
+            and ws.query_params.get("client") == "operator"
+        )
+
+        if is_operator:
+
+            operator_clients.add(ws)
+
+            # A browser refresh or reconnection
+            # cancels any pending shutdown.
+            if browser_shutdown_task is not None:
+
+                browser_shutdown_task.cancel()
+
+                browser_shutdown_task = None
+
         try:
-            await ws.send_text(json.dumps({"type": "state", "data": session.get_state_snapshot()}))
+
+            await ws.send_text(
+                json.dumps({
+                    "type": "state",
+                    "data": session.get_state_snapshot(),
+                })
+            )
+
             while True:
+
                 # Keepalive / optional client ping
                 raw = await ws.receive_text()
+
                 if raw == "ping":
-                    await ws.send_text('{"type":"pong"}')
+
+                    await ws.send_text(
+                        '{"type":"pong"}'
+                    )
+
         except WebSocketDisconnect:
+
             pass
+
         finally:
+
             ws_clients.discard(ws)
+
+            if is_operator:
+
+                operator_clients.discard(ws)
+
+                # Shut down only after the last
+                # operator connection disappears.
+                if not operator_clients:
+
+                    if browser_shutdown_task is not None:
+
+                        browser_shutdown_task.cancel()
+
+                    browser_shutdown_task = (
+                        asyncio.create_task(
+                            shutdown_after_browser_disconnect()
+                        )
+                    )
 
     return app

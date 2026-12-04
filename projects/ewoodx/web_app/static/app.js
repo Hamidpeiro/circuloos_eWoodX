@@ -3512,7 +3512,7 @@
   // -------------------------------------------------------------------
   function connectWS() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = new WebSocket(`${proto}//${location.host}/ws?client=operator`);
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
