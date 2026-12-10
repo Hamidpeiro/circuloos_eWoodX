@@ -18,15 +18,15 @@ from projects.ewoodx.config.sensing import (
 # ---------------------------------------------------------------------
 
 PROJECTOR_HEIGHT_MM = (
-    2300.0
+    4394.0
 )
 
 PROJECTOR_POS_X_MM = (
-    920.0
+    1200.0
 )
 
 PROJECTOR_POS_Y_MM = (
-    50.0
+    737.0
 )
 
 

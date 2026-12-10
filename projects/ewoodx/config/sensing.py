@@ -17,11 +17,11 @@ CALIBRATION_ROOT = (
 # ---------------------------------------------------------------------
 
 TABLE_WIDTH_MM = (
-    1798.0
+    3180.0
 )
 
 TABLE_HEIGHT_MM = (
-    1097.0
+    1430.0
 )
 
 # ---------------------------------------------------------------------
@@ -39,12 +39,12 @@ ARDUCAM_IMAGE_HEIGHT = 720
 # ---------------------------------------------------------------------
 
 ARDUCAM_CHECKERBOARD_INNER_CORNERS = (
-    13,
     8,
+    5,
 )
 
 ARDUCAM_CHECKERBOARD_SQUARE_SIZE_MM = (
-    20.0
+    40.0
 )
 
 
@@ -122,7 +122,7 @@ ANGETUBE_FOCUS_MODE = (
 )
 
 ANGETUBE_FOCUS_VALUE = (
-    390
+    380
 )
 
 ANGETUBE_EXPOSURE_MODE = (
@@ -134,7 +134,7 @@ ANGETUBE_EXPOSURE_VALUE = (
 )
 
 ANGETUBE_BRIGHTNESS = (
-    62
+    1
 )
 
 ANGETUBE_CONTRAST = (
@@ -166,7 +166,7 @@ ANGETUBE_WHITE_BALANCE_TEMPERATURE = (
 )
 
 ANGETUBE_DIGITAL_ZOOM = (
-    1.50
+    1.90
 )
 
 
@@ -180,7 +180,7 @@ ANGETUBE_CHECKERBOARD_INNER_CORNERS = (
 )
 
 ANGETUBE_CHECKERBOARD_SQUARE_SIZE_MM = (
-    20.0
+    40.0
 )
 
 ANGETUBE_CALIBRATION_MODEL = (
@@ -356,5 +356,5 @@ ARDUCAM_CAMERA_HEIGHT_MM = (
 # ---------------------------------------------------------------------
 
 ANGETUBE_CAMERA_HEIGHT_MM = (
-    2268.0
+    3781.0
 )
